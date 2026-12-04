@@ -14,11 +14,13 @@ from sqlalchemy.orm import Session
 
 from ..core.clock import utcnow
 from ..core.config import SNAPSHOT_DIR, settings
+from ..core.security import verify_password
 from ..models import (AccessLog, AccessResult, Alert, AlertLevel, AuthSession, Card, LogEvent, Reason, SessionState, User)
 from ..schemas.access import CardScan, SessionStatus, VerifyEvent
 from ..schemas.device import DeviceCommand
 from . import ai_client
 from .audit import audit
+from . import schedule_service
 from .auth_policy import card_denial_reason, limiter, register_security_failure, remaining_text
 from .device_registry import registry
 from .notifier import notifier
@@ -34,6 +36,10 @@ ALERT_MESSAGE = {
 }
 # Thông báo cho NGƯỜI DÙNG: ngắn, không lộ ngưỡng / điểm số / luật phát hiện
 DENY_MESSAGE = {
+    Reason.PIN_WRONG: "Sai mã PIN",
+    Reason.PIN_NOT_SET: "Chưa đặt mã PIN. Liên hệ quản trị viên.",
+    Reason.PIN_NOT_VERIFIED: "Chưa xác thực mã PIN",
+    Reason.OUTSIDE_SCHEDULE: "Ngoài lịch được phép ra vào",
     Reason.UNKNOWN_CARD: "Thẻ không hợp lệ.",
     Reason.CARD_REVOKED: "Thẻ đã bị thu hồi. Vui lòng liên hệ quản trị viên.",
     Reason.CARD_DISABLED: "Thẻ đang bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.",
@@ -140,30 +146,106 @@ def handle_card_scan(db: Session, scan: CardScan) -> tuple[int, dict]:
         return deny(reason, user)
     if not user.is_active:
         return deny(Reason.ACCOUNT_SUSPENDED, user)
+    if not schedule_service.is_allowed(db, user):
+        message = f"{user.full_name} ({user.student_id}) quẹt thẻ ngoài lịch được phép tại {scan.device_id}"
+        new_alert = not db.query(Alert.id).filter(Alert.reason == Reason.OUTSIDE_SCHEDULE, Alert.student_id == user.student_id,
+                                                  Alert.resolved.is_(False)).first()
+        if new_alert:                      # một cảnh báo cho tới khi admin xử lý
+            db.add(Alert(level=AlertLevel.MEDIUM, reason=Reason.OUTSIDE_SCHEDULE, student_id=user.student_id, message=message))
+        result = deny(Reason.OUTSIDE_SCHEDULE, user)
+        if new_alert:
+            notifier.alert(AlertLevel.MEDIUM, Reason.OUTSIDE_SCHEDULE, message, student_id=user.student_id, student_name=user.full_name)
+        return result
     embedding = user.get_embedding()
     if embedding is None:
         return deny(Reason.NOT_ENROLLED, user)
+    if not user.has_pin and settings.pin_required:
+        return deny(Reason.PIN_NOT_SET, user)
 
     _supersede_open_sessions(db, scan.device_id, now)
     session_id = uuid.uuid4().hex[:12]
+    needs_pin = user.has_pin
+    step_s = settings.pin_step_s if needs_pin else settings.face_timeout_s + settings.session_grace_s
     session = AuthSession(session_id=session_id, card_id=card.id, student_id=user.student_id, device_id=scan.device_id,
-                          started_at=now, expires_at=now + timedelta(seconds=settings.face_timeout_s + settings.session_grace_s))
+                          started_at=now, expires_at=now + timedelta(seconds=step_s), needs_pin=needs_pin)
     db.add(session)
+    if needs_pin:                          # lớp 2: chờ mã PIN, CHƯA bật camera
+        db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=user.student_id, result=AccessResult.PENDING,
+                         reason="enter_pin", session_id=session_id, device=scan.device_id, note=f"uid={uid}"))
+        db.commit()
+        return 202, {"status": "pending", "code": 202, "action": "enter_pin",
+                     "data": {"session_id": session_id, "student_name": user.full_name,
+                              "pin_timeout_s": settings.pin_step_s, "message": "Thẻ hợp lệ. Vui lòng nhập mã PIN."}}
     db.commit()                            # phiên phải tồn tại trước khi AI có thể báo kết quả
+    return _start_face(db, session, user, scan.device_id, f"uid={uid}")
+
+
+def _start_face(db: Session, session: AuthSession, user: User, device_id: str, note: str) -> tuple[int, dict]:
+    """Lớp 3: bật AI quét mặt cho phiên đã qua thẻ (và PIN nếu có)."""
     try:
-        ai_client.trigger(user.student_id, session_id, embedding)
+        ai_client.trigger(user.student_id, session.session_id, user.get_embedding())
     except ai_client.AIUnavailable:
-        _close_session(db, session_id, SessionState.ERROR, Reason.AI_UNAVAILABLE, utcnow())
-        result = deny(Reason.AI_UNAVAILABLE, user)     # lỗi kỹ thuật: KHÔNG tính vào bộ đếm sai
+        _close_session(db, session.session_id, SessionState.ERROR, Reason.AI_UNAVAILABLE, utcnow())
+        db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=user.student_id, result=AccessResult.DENIED,
+                         reason=Reason.AI_UNAVAILABLE, session_id=session.session_id, device=device_id, note=note))
+        db.commit()                        # lỗi kỹ thuật: KHÔNG tính vào bộ đếm sai
         notifier.ai_unavailable(user.student_id, user.full_name)
-        return result
+        return 403, _deny_body(Reason.AI_UNAVAILABLE)
 
     db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=user.student_id, result=AccessResult.PENDING,
-                     reason="scan_face", session_id=session_id, device=scan.device_id, note=f"uid={uid}"))
+                     reason="scan_face", session_id=session.session_id, device=device_id, note=note))
     db.commit()
     return 202, {"status": "pending", "code": 202, "action": "scan_face",
-                 "data": {"session_id": session_id, "student_name": user.full_name,
-                          "face_timeout_s": settings.face_timeout_s, "message": "Thẻ hợp lệ. Vui lòng nhìn vào camera."}}
+                 "data": {"session_id": session.session_id, "student_name": user.full_name,
+                          "face_timeout_s": settings.face_timeout_s, "message": "Vui lòng nhìn vào camera."}}
+
+
+# ------------------------------ Luồng 2: nhập mã PIN ------------------------------
+def handle_pin(db: Session, session_id: str, pin: str) -> tuple[int, dict]:
+    session = db.query(AuthSession).filter(AuthSession.session_id == session_id).first()
+    if session is None:
+        raise HTTPException(404, "Không có phiên này")
+    now = utcnow()
+    if _expire_if_due(db, session, now) or not session.needs_pin or session.pin_ok:
+        return 409, _deny_body(session.reason or "session_closed", "Phiên không chờ nhập PIN.", 409)
+    user = db.query(User).filter(User.student_id == session.student_id).first()
+
+    if user and user.pin_hash and verify_password(pin, user.pin_hash):
+        session.pin_ok = True
+        session.expires_at = now + timedelta(seconds=settings.face_timeout_s + settings.session_grace_s)
+        db.add(AccessLog(event=LogEvent.PIN_VERIFY, student_id=session.student_id, result=AccessResult.GRANTED,
+                         reason="pin_ok", session_id=session_id, device=session.device_id))
+        db.commit()
+        return _start_face(db, session, user, session.device_id, "sau bước PIN")
+
+    counted = db.execute(update(AuthSession)
+                         .where(AuthSession.session_id == session_id, AuthSession.state == SessionState.PENDING)
+                         .values(pin_attempts=AuthSession.pin_attempts + 1)).rowcount == 1
+    if not counted:                        # phiên vừa đóng
+        db.rollback()
+        return 409, _deny_body("session_closed", "Phiên không chờ nhập PIN.", 409)
+    db.refresh(session)
+    db.add(AccessLog(event=LogEvent.PIN_VERIFY, student_id=session.student_id, result=AccessResult.DENIED,
+                     reason=Reason.PIN_WRONG, session_id=session_id, device=session.device_id,
+                     note=f"lần sai {session.pin_attempts}/{settings.pin_attempts_per_session}"))
+    db.flush()
+    card = db.get(Card, session.card_id) if session.card_id else None
+    locked = card is not None and register_security_failure(db, card, Reason.PIN_WRONG, now)
+    left = 0 if locked else max(0, settings.pin_attempts_per_session - session.pin_attempts)
+    name = user.full_name if user else None
+    text = None
+    if left == 0 and _close_session(db, session_id, SessionState.DENIED, Reason.PIN_WRONG, now):
+        text = f"Nhập sai mã PIN {session.pin_attempts} lần liên tiếp tại {session.device_id} (nghi dò mã, phiên {session_id})"
+        db.add(Alert(level=AlertLevel.MEDIUM, reason=Reason.PIN_WRONG, student_id=session.student_id, message=text))
+    db.commit()
+    if text:
+        notifier.alert(AlertLevel.MEDIUM, Reason.PIN_WRONG, text, student_id=session.student_id, student_name=name)
+    if locked:
+        notifier.alert(AlertLevel.MEDIUM, "card_locked", f"Thẻ {card.uid} bị khóa tạm do nhập sai mã PIN nhiều lần",
+                       student_id=session.student_id, student_name=name)
+    body = _deny_body(Reason.PIN_WRONG, DENY_MESSAGE[Reason.PIN_WRONG], 403)
+    body["data"]["attempts_left"] = left
+    return 403, body
 
 
 # ------------------------------ Luồng 3: AI báo kết quả ------------------------------
@@ -209,6 +291,10 @@ def handle_verify(db: Session, ev: VerifyEvent) -> tuple[int, dict]:
         recheck = card_denial_reason(card, now) if card else Reason.UNKNOWN_CARD
         if recheck is None and (not user or not user.is_active):
             recheck = Reason.ACCOUNT_SUSPENDED
+        if recheck is None and session.needs_pin and not session.pin_ok:
+            recheck = Reason.PIN_NOT_VERIFIED      # chưa qua bước PIN mà đã có kết quả khuôn mặt
+        if recheck is None and not schedule_service.is_allowed(db, user):
+            recheck = Reason.OUTSIDE_SCHEDULE      # hết giờ trong lúc đang quét mặt
         if recheck:
             result, reason, code = AccessResult.DENIED, recheck, 403     # thẻ / tài khoản vừa bị khóa trong lúc quét mặt
             message = DENY_MESSAGE.get(recheck, recheck)
@@ -284,6 +370,8 @@ def get_session_status(db: Session, session_id: str) -> SessionStatus:
     if session.state != SessionState.PENDING:
         status = "denied" if session.state == SessionState.ERROR else session.state
         return SessionStatus(status=status, reason=session.reason)
+    if session.needs_pin and not session.pin_ok:
+        return SessionStatus(status="pending", hint="enter_pin")
 
     ai = ai_client.status()
     if ai and ai.get("session_id") == session_id:
@@ -324,6 +412,28 @@ def log_door_event(db: Session, device_id: str, unlocked: bool) -> None:
                      reason=Reason.DOOR_UNLOCKED if unlocked else Reason.DOOR_LOCKED, session_id=session_id,
                      device=device_id, note="relay đóng" if unlocked else "relay nhả"))
     db.commit()
+
+
+DOOR_ALERT = {
+    Reason.DOOR_FORCED: (AlertLevel.HIGH, "Cửa bị mở khi khóa đang đóng tại {dev} (cạy cửa / mở cưỡng bức)"),
+    Reason.DOOR_HELD_OPEN: (AlertLevel.MEDIUM, "Cửa tại {dev} mở quá {s} giây chưa đóng"),
+}
+
+
+def log_door_sensor(db: Session, device_id: str, kind: str, forced: bool = False) -> None:
+    """Sự kiện từ cảm biến cánh cửa. Mở / đóng: ghi nhật ký. Cạy cửa, mở quá lâu: thêm cảnh báo + Telegram."""
+    if kind in (Reason.DOOR_OPENED, Reason.DOOR_CLOSED):
+        opened = kind == Reason.DOOR_OPENED
+        result = (AccessResult.DENIED if forced else AccessResult.GRANTED) if opened else AccessResult.PENDING
+        db.add(AccessLog(event=LogEvent.DOOR_EVENT, result=result, reason=kind, device=device_id,
+                         note="cảm biến: cánh cửa " + ("mở" if opened else "đóng")))
+        db.commit()
+        return
+    level, template = DOOR_ALERT[kind]
+    text = template.format(dev=device_id, s=settings.door_open_alert_s)
+    db.add(Alert(level=level, reason=kind, message=text))
+    db.commit()
+    notifier.alert(level, kind, text, student_id=None)
 
 
 # ------------------------------ Điều khiển từ xa ------------------------------

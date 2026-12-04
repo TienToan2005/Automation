@@ -41,6 +41,12 @@
 #ifndef USE_PIR
 #define USE_PIR 0            // cảm biến PIR (hiện chỉ ghi log "có người")
 #endif
+#ifndef USE_DOOR_SENSOR
+#define USE_DOOR_SENSOR 1    // cảm biến cửa từ MC-38 (cạy cửa, cửa mở quá lâu). Không lắp thì đặt 0
+#endif
+#ifndef USE_KEYPAD
+#define USE_KEYPAD 1         // keypad 4x4 qua module I2C PCF8574 (nhập mã PIN). Không lắp thì đặt 0
+#endif
 
 // ---------- 3. Relay + khóa ----------
 // Module relay có jumper "H/L" (high/low level trigger):
@@ -66,7 +72,14 @@
 #define PIN_SCL 14
 #define PIN_RELAY 21         // IN của module relay, kích mức HIGH (jumper H)
 #define PIN_EXIT 47          // nút mở cửa phía trong: INPUT_PULLUP, một đầu nối chân, một đầu nối GND
-#define PIN_PIR 2            // PIR (nếu USE_PIR 1)
+#define PIN_PIR 2            // PIR (nếu USE_PIR 1). Đang dùng chân 2 cho cảm biến cửa nên KHÔNG bật cùng lúc
+#define PIN_DOOR 2           // cảm biến cửa MC-38: một dây vào chân này, dây kia vào GND (INPUT_PULLUP, không cần điện trở)
+#ifndef DOOR_OPEN_LEVEL
+#define DOOR_OPEN_LEVEL HIGH // mức đọc được khi CÁNH CỬA MỞ (nam châm rời xa). MC-38 thường mở: HIGH. Nếu báo ngược thì đổi LOW
+#endif
+#ifndef KEYPAD_ADDR
+#define KEYPAD_ADDR 0        // địa chỉ I2C của PCF8574; 0 = tự dò (0x20-0x27, 0x38-0x3F, bỏ qua địa chỉ của OLED)
+#endif
 // RC522 (SPI), cấp 3,3 V
 #define PIN_RC522_SS   42    // chân "SDA" trên module RC522
 #define PIN_RC522_SCK  39
@@ -124,6 +137,8 @@
 #define MAX_TRIES 3                   // số lần sai LIÊN TIẾP (thẻ sai: lạ / thu hồi / vô hiệu / hết hạn; hoặc giả mạo / không qua thử thách) thì khóa cửa LOCKOUT_MS; 0 = tắt
 #define FAIL_WINDOW_MS 120000         // chỉ tính các lần sai trong khoảng này (lần cũ hơn thì đếm lại từ đầu)
 #define LOCKOUT_MS 15000              // khóa cửa ngắn chống thử liên tục. Khóa THẺ (5/15/30 phút) do backend quản lý, bền vững khi khởi động lại
+#define PIN_TIMEOUT_MS 30000          // thời gian nhập mã PIN (khớp pin_step_s của backend)
+#define PIN_MAX_LEN 8
 #define FACE_TIMEOUT_MS 31000         // phải lớn hơn AI_SCAN_TIMEOUT_S (30 giây) của AI Service
 #define POLL_MS 500                  // chu kỳ hỏi backend kết quả quét mặt để cập nhật OLED (nhỏ hơn = OLED theo kịp cửa sổ AI hơn)
 #define HEARTBEAT_MS 3000

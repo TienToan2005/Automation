@@ -46,6 +46,10 @@ class Reason:
     CARD_DISABLED = "card_disabled"          # CARD_INACTIVE
     ACCOUNT_SUSPENDED = "account_suspended"  # ACCESS_DENIED (danh tính bị đình chỉ)
     RATE_LIMITED = "rate_limited"
+    PIN_WRONG = "pin_wrong"                  # sai mã PIN (bằng chứng an ninh: tính vào khóa thẻ)
+    PIN_NOT_SET = "pin_not_set"              # bắt buộc PIN nhưng người dùng chưa đặt
+    PIN_NOT_VERIFIED = "pin_not_verified"    # có kết quả khuôn mặt khi chưa qua bước PIN
+    OUTSIDE_SCHEDULE = "outside_schedule"    # ACCESS_DENIED (ngoài lịch được phép ra vào)
     # hệ thống
     AI_UNAVAILABLE = "ai_unavailable"        # SYSTEM_ERROR
     NOT_ENROLLED = "not_enrolled"
@@ -64,12 +68,17 @@ class Reason:
     # cửa
     DOOR_UNLOCKED = "door_unlocked"
     DOOR_LOCKED = "door_locked"
+    DOOR_OPENED = "door_opened"              # cảm biến cửa: cánh cửa mở ra
+    DOOR_CLOSED = "door_closed"
+    DOOR_FORCED = "door_forced"              # cửa mở khi khóa đang đóng: cạy cửa / mở cưỡng bức
+    DOOR_HELD_OPEN = "door_held_open"        # cửa mở quá lâu
 
 
 # Lỗi KHÔNG phải bằng chứng an ninh: không bao giờ tăng bộ đếm sai / khóa thẻ
 NON_SECURITY_REASONS = frozenset({
     Reason.AI_UNAVAILABLE, Reason.NOT_ENROLLED, Reason.PAD_UNCERTAIN, Reason.FACE_NOT_DETECTED, Reason.FACE_QUALITY_LOW,
     Reason.FACE_INCONCLUSIVE, Reason.TIMEOUT, Reason.CANCELLED, Reason.SUPERSEDED, Reason.RATE_LIMITED,
+    Reason.OUTSIDE_SCHEDULE, Reason.PIN_NOT_SET, Reason.PIN_NOT_VERIFIED,        # đúng người, sai giờ: từ chối và cảnh báo nhưng không phải dò thẻ
 })
 
 
@@ -80,6 +89,7 @@ class LogEvent(StrEnum):
     REMOTE_OPEN = "remote_open"
     ADMIN_ACTION = "admin_action"
     DOOR_EVENT = "door_event"
+    PIN_VERIFY = "pin_verify"
 
 
 class AccessResult(StrEnum):

@@ -8,6 +8,7 @@ python-multipart
 requests
 numpy
 openpyxl            # xuất báo cáo Excel (không có thì chỉ xuất CSV được)
+cryptography        # mã hóa vector khuôn mặt trong cơ sở dữ liệu (Fernet)
 
 # Chỉ cần để chạy test
 pytest

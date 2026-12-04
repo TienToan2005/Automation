@@ -16,6 +16,7 @@ from app.main import app
 from app.services import ai_client
 from app.services.device_registry import registry
 from app.services.notifier import notifier
+from app.core.hardening import login_guard
 from app.services.auth_policy import limiter
 
 EMB = [0.0] * 512
@@ -39,8 +40,10 @@ def guide_payload(step="front", index=0, **over):
 def _fresh_rate_limiter():
     """Bộ giới hạn tần suất nằm trong bộ nhớ: mỗi test bắt đầu sạch, không bị test trước làm lệch."""
     limiter.clear()
+    login_guard.clear()
     yield
     limiter.clear()
+    login_guard.clear()
 
 
 @pytest.fixture(autouse=True)

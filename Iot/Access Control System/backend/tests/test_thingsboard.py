@@ -65,3 +65,42 @@ def test_post_uses_configured_url(monkeypatch):
     monkeypatch.setattr(settings, "thingsboard_url", URL)
     thingsboard._post({"event": "x"})
     assert seen["url"] == URL and seen["json"] == {"event": "x"} and seen["t"]
+
+
+# ---------- Nút "Giám sát ThingsBoard": chỉ admin thấy, chỉ khi có cấu hình, chỉ nhận http(s) ----------
+LINK = "https://thingsboard.cloud/dashboards/shared/c1/d1"
+
+
+def test_status_has_no_dashboard_link_by_default(admin):
+    tb = admin.get("/api/v1/system/status").json()["thingsboard"]
+    assert tb == {"push": False, "dashboard_url": None}
+
+
+def test_status_exposes_the_dashboard_link_to_admin_only(admin, student, monkeypatch):
+    monkeypatch.setattr(settings, "thingsboard_dashboard_url", LINK)
+    monkeypatch.setattr(settings, "thingsboard_url", URL)
+    assert admin.get("/api/v1/system/status").json()["thingsboard"] == {"push": True, "dashboard_url": LINK}
+    admin.post("/api/v1/auth/logout")
+    admin.post("/api/v1/auth/login", json={"student_id": "B23DCAT286", "password": "123456"})
+    assert admin.get("/api/v1/system/status").status_code == 403, "sinh viên không lấy được link"
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "data:text/html,x", "//evil.example", "ftp://x", "thingsboard.cloud/x"])
+def test_only_http_and_https_links_are_exposed(admin, monkeypatch, bad):
+    monkeypatch.setattr(settings, "thingsboard_dashboard_url", bad)
+    assert admin.get("/api/v1/system/status").json()["thingsboard"]["dashboard_url"] is None
+
+
+def test_dashboard_page_has_the_button_hook_and_never_embeds_the_link(admin):
+    html = admin.get("/dashboard").text
+    assert 'id="tbBox"' in html, "có chỗ đặt nút"
+    assert "thingsboard.cloud" not in html, "link không được ghi cứng vào HTML (đi qua API, chỉ admin)"
+
+
+def test_door_events_are_not_counted_as_extra_grants():
+    """Mỗi lần vào ghi 2 dòng (xác thực mặt được phép + cửa mở): chỉ dòng xác thực được tính là một lượt vào."""
+    from app.models import AccessLog, AccessResult
+    face = AccessLog(event="face_verify", result=AccessResult.GRANTED, reason="ok", device="cam", student_id="S1")
+    door = AccessLog(event="door_event", result=AccessResult.GRANTED, reason="door_unlocked", device="door-esp32-01")
+    assert thingsboard._payload(face)["granted"] == 1
+    assert thingsboard._payload(door)["granted"] == 0

@@ -5,7 +5,8 @@ from .auth_session import AuthSession
 from .card import Card
 from .enums import (AccessResult, AlertLevel, CardStatus, EffectiveCardStatus, LogEvent, NON_SECURITY_REASONS, Reason, Role,
                     SessionState, UserStatus)
+from .schedule import AccessSchedule
 from .user import User
 
-__all__ = ["AccessLog", "Alert", "AuthSession", "Card", "User", "AccessResult", "AlertLevel", "CardStatus",
+__all__ = ["AccessLog", "AccessSchedule", "Alert", "AuthSession", "Card", "User", "AccessResult", "AlertLevel", "CardStatus",
            "EffectiveCardStatus", "LogEvent", "NON_SECURITY_REASONS", "Reason", "Role", "SessionState", "UserStatus"]

@@ -74,6 +74,7 @@ def _counter_rules() -> dict[str, tuple[int, int]]:
         Reason.FACE_MISMATCH: (settings.mismatch_lock_threshold, settings.mismatch_window_s),
         Reason.SPOOF_PAD: (settings.spoof_lock_threshold, settings.spoof_window_s),
         Reason.CHALLENGE_FAILED: (settings.liveness_lock_threshold, settings.liveness_window_s),
+        Reason.PIN_WRONG: (settings.pin_lock_threshold, settings.pin_window_s),
     }
 
 
@@ -90,6 +91,13 @@ def count_failures(db: Session, card: Card, reason: str, now: datetime) -> int:
     since = now - timedelta(seconds=rule[1])
     if card.failures_reset_at and card.failures_reset_at > since:
         since = card.failures_reset_at
+    if reason == Reason.PIN_WRONG:
+        # Đếm từng LẦN nhập sai (kể cả các phiên trước), không đếm số phiên
+        return (db.query(AccessLog)
+                .join(AuthSession, AuthSession.session_id == AccessLog.session_id)
+                .filter(AuthSession.card_id == card.id, AccessLog.event == LogEvent.PIN_VERIFY,
+                        AccessLog.reason == reason, AccessLog.result == AccessResult.DENIED, AccessLog.ts > since)
+                .count())
     if reason == Reason.FACE_MISMATCH:
         # Sai mặt không đóng phiên nên đếm theo từng LẦN THỬ ghi trong nhật ký (kể cả phiên cũ bị từ chối vì sai mặt)
         return (db.query(AccessLog)

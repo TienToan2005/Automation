@@ -27,7 +27,13 @@
 #define WIFI_PASS ""
 #define BACKEND_URL "http://host.wokwi.internal:8080"
 #define DEVICE_ID "door-esp32-01"
+// Token that nam trong src/config_local.h (da gitignore, khong dua len git). Khong co file do thi dung token dev mac dinh.
+#if __has_include("config_local.h")
+#include "config_local.h"
+#endif
+#ifndef DEVICE_TOKEN
 #define DEVICE_TOKEN "dev-device-token"   // phai trung LAB_DEVICE_TOKEN cua backend
+#endif
 
 const uint8_t MAX_TRIES = 3;
 const unsigned long UNLOCK_MS = 8000;         // mo cua sau khi xac thuc xong

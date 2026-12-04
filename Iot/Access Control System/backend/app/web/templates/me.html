@@ -11,6 +11,12 @@
     <label>Mật khẩu mới<input name="new_password" type="password" minlength="6" required></label>
     <button type="submit">Đổi mật khẩu</button>
   </form>
+  <form id="pinForm" class="row" style="margin-top:12px">
+    <label>Mật khẩu hiện tại<input name="password" type="password" required autocomplete="current-password"></label>
+    <label>Mã PIN mới (4-8 chữ số)<input name="pin" type="password" inputmode="numeric" pattern="\d{4,8}" required autocomplete="off"></label>
+    <button type="submit">Đặt mã PIN</button>
+    <span class="muted" id="pinState"></span>
+  </form>
 </div>
 
 {% include "_enroll.html" %}
@@ -31,7 +37,13 @@ async function load() {
   document.getElementById("cards").textContent = u.cards.filter(c => c.status === "active").map(c => c.uid).join(", ") || "chưa có";
   document.getElementById("faceState").innerHTML = u.has_face ? '<span class="badge ok">Đã đăng ký</span>' : '<span class="badge warn">Chưa đăng ký</span>';
   document.getElementById("logs").innerHTML = renderLogRows(l.items, false);
+  document.getElementById("pinState").textContent = u.has_pin ? "Đã có mã PIN" : "Chưa đặt mã PIN";
 }
+document.getElementById("pinForm").onsubmit = async e => {
+  e.preventDefault();
+  try { await api("/api/v1/auth/me/pin", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); e.target.reset(); toast("Đã đặt mã PIN"); load(); }
+  catch (err) { toast(err.message, true); }
+};
 document.getElementById("pwForm").onsubmit = async e => {
   e.preventDefault();
   try { await api("/api/v1/auth/me/password", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); e.target.reset(); toast("Đã đổi mật khẩu"); }

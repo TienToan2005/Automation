@@ -39,6 +39,35 @@ def _env_bool(name, default):
 _cam = _env("AI_CAMERA", "0")
 CAMERA_SOURCE = int(_cam) if _cam.isdigit() else _cam      # 0 = webcam; hoặc URL stream của ESP32-CAM (OV5640)
 CAMERA_ID = _env("AI_CAMERA_ID", "cam_cua_chinh_01")
+
+
+def parse_rotate(raw):
+    """Góc xoay hình camera: 0 / 90 / 180 / 270 độ theo chiều kim đồng hồ (âm cũng được: -90 = 270). Giá trị lạ -> 0."""
+    try:
+        angle = int(str(raw).strip()) % 360
+    except ValueError:
+        return 0
+    return angle if angle in (0, 90, 180, 270) else 0
+
+
+# Camera gắn ngược / nghiêng trong mô hình: AI xoay hình NGAY khi đọc từ camera nên cửa sổ xem, nhận diện, PAD và ảnh nghi phạm
+# đều dùng hình đã thẳng, không cần nạp lại firmware. Dùng xoay 180 (giữ nguyên chiều trái-phải) chứ không chỉ lật dọc, vì lật dọc
+# một mình làm hình bị soi gương và đảo hướng "quay trái / quay phải".
+CAMERA_ROTATE = parse_rotate(_env("AI_CAMERA_ROTATE", "0"))
+CAMERA_MIRROR = _env("AI_CAMERA_MIRROR", "0").lower() in ("1", "true", "yes")       # lật trái-phải (soi gương), áp sau khi xoay
+
+
+def transform_frame(frame, rotate, mirror):
+    """Xoay (theo chiều kim đồng hồ) rồi lật trái-phải nếu cần. Trả về khung mới; không sửa khung đầu vào."""
+    if rotate == 90:
+        frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    elif rotate == 180:
+        frame = cv2.rotate(frame, cv2.ROTATE_180)
+    elif rotate == 270:
+        frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if mirror:
+        frame = cv2.flip(frame, 1)
+    return frame
 # Backend (Iot/backend): AI đẩy kết quả từng phiên (kèm ảnh nghi phạm). Mặc định trỏ vào backend chạy cùng máy
 # với token dev (khớp LAB_SERVICE_TOKEN mặc định của backend) để chạy được ngay. Khi triển khai thật phải đặt
 # AI_SERVICE_TOKEN riêng; đặt AI_BACKEND_EVENT_URL="" (rỗng) để tắt hẳn việc gửi.
@@ -753,8 +782,10 @@ class CameraStream:
     Nếu đọc ngay trong vòng lặp xử lý thì khi AI chậm, OpenCV/driver xếp hàng khung hình cũ:
     hình trễ vài giây và cú chớp mắt bị rơi mất."""
 
-    def __init__(self, source, skip=None, reopen_after_s=None):
+    def __init__(self, source, skip=None, reopen_after_s=None, rotate=None, mirror=None):
         self._source = source
+        self._rotate = CAMERA_ROTATE if rotate is None else rotate
+        self._mirror = CAMERA_MIRROR if mirror is None else mirror
         self._skip = default_skip_frames(source) if skip is None else skip     # số khung đầu còn phải bỏ
         # Nguồn URL (ESP32) im lặng quá lâu (board khởi động lại, WiFi đứt) thì mở lại luồng thay vì chờ ffmpeg 30 giây
         self._reopen_after = float(_env("AI_CAMERA_REOPEN_S", "5")) if reopen_after_s is None else reopen_after_s
@@ -793,6 +824,8 @@ class CameraStream:
                 if self._skip > 0:
                     self._skip -= 1                    # khung cũ / chưa lấy sáng: bỏ
                 else:
+                    if self._rotate or self._mirror:
+                        frame = transform_frame(frame, self._rotate, self._mirror)
                     with self._lock:
                         self.frame, self.seq = frame, self.seq + 1
                 continue

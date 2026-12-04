@@ -26,6 +26,7 @@ class UserOut(BaseModel):
     status: str
     suspend_reason: str
     has_face: bool
+    has_pin: bool = False
     face_enrolled_at: UTCDateTime | None
     cards: list[CardOut]
 
@@ -66,3 +67,15 @@ class FaceEnrollResult(BaseModel):
     used_images: int
     errors: list[dict]
     user: UserOut
+
+
+PIN_PATTERN = r"^\d{4,8}$"
+
+
+class PinBody(BaseModel):
+    pin: str = Field(pattern=PIN_PATTERN)
+
+
+class SelfPinBody(BaseModel):
+    password: str
+    pin: str = Field(pattern=PIN_PATTERN)

@@ -14,6 +14,13 @@
     <button id="saveBtn">Lưu</button>
   </div>
   <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+  <div class="row">
+    <span>Mã PIN: <b id="pinState"></b></span>
+    <label>PIN mới (4-8 chữ số)<input id="newPin" type="password" inputmode="numeric" pattern="\d{4,8}" autocomplete="off"></label>
+    <button id="pinBtn" type="button">Đặt PIN</button>
+    <button id="pinDel" type="button" class="danger">Xóa PIN</button>
+  </div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
   <div class="row" id="suspendBox"></div>
 </div>
 
@@ -26,6 +33,8 @@
   </form>
 </div>
 
+<div class="card" id="scheduleBox"></div>
+
 {% include "_enroll.html" %}
 
 <div class="card">
@@ -37,6 +46,7 @@
 </div>
 {% endblock %}
 {% block script %}
+<script src="/static/schedule.js"></script>
 <script>
 const UID = {{ target_id }};
 let current = null;
@@ -49,6 +59,8 @@ async function load() {
     (u.status === "active" ? '<span class="badge ok">Hoạt động</span>' : `<span class="badge bad">Bị khóa</span> <span class="muted">${esc(u.suspend_reason)}</span>`);
   document.getElementById("fullName").value = u.full_name;
   document.getElementById("role").value = u.role;
+  document.getElementById("pinState").textContent = u.has_pin ? "Đã đặt" : "Chưa đặt (bỏ qua bước PIN)";
+  document.getElementById("pinDel").hidden = !u.has_pin;
   document.getElementById("faceState").innerHTML = u.has_face
     ? `<span class="badge ok">Đã đăng ký ${fmtTime(u.face_enrolled_at)}</span>` : '<span class="badge warn">Chưa đăng ký</span>';
   document.getElementById("cards").innerHTML = u.cards.length ? u.cards.map(c => `<tr><td>${esc(c.uid)}</td>
@@ -106,6 +118,13 @@ document.getElementById("saveBtn").onclick = act(() => {
   document.getElementById("newPass").value = "";
   return api(`/api/v1/users/${UID}`, { method: "PUT", body });
 }, "Đã lưu");
+document.getElementById("pinBtn").onclick = act(() => {
+  const pin = document.getElementById("newPin").value;
+  document.getElementById("newPin").value = "";
+  return api(`/api/v1/users/${UID}/pin`, { method: "POST", body: { pin } });
+}, "Đã đặt mã PIN");
+document.getElementById("pinDel").onclick = act(() => confirm("Xóa mã PIN? Người này sẽ bỏ qua bước PIN.")
+  ? api(`/api/v1/users/${UID}/pin`, { method: "DELETE" }) : Promise.reject(new Error("Đã hủy")), "Đã xóa mã PIN");
 window.suspend = act(() => api(`/api/v1/users/${UID}/suspend`, { method: "POST", body: { reason: document.getElementById("susReason").value } }), "Đã khóa tài khoản");
 window.activate = act(() => api(`/api/v1/users/${UID}/activate`, { method: "POST" }), "Đã mở khóa");
 window.revoke = act(id => confirm("Thu hồi thẻ này? Có hiệu lực ngay.") ? api(`/api/v1/cards/${id}/revoke`, { method: "POST" }) : Promise.reject(new Error("Đã hủy")), "Đã thu hồi thẻ");
@@ -120,6 +139,7 @@ window.removeUser = async () => {
 document.getElementById("delFace").onclick = act(() => confirm("Xóa dữ liệu khuôn mặt?") ? api(`/api/v1/users/${UID}/face`, { method: "DELETE" }) : Promise.reject(new Error("Đã hủy")), "Đã xóa dữ liệu khuôn mặt");
 
 setupFaceEnroll(UID, load);
+setupSchedules(document.getElementById("scheduleBox"), UID);
 load();
 </script>
 {% endblock %}

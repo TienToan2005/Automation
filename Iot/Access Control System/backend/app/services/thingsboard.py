@@ -4,6 +4,8 @@ Tự tắt khi LAB_THINGSBOARD_URL để trống. Chỉ gửi SAU khi giao dịc
 và gửi ở luồng nền: ThingsBoard chậm hoặc mất mạng thì cửa vẫn hoạt động bình thường, lỗi chỉ ghi log.
 URL có dạng https://thingsboard.cloud/api/v1/<TOKEN>/telemetry, chứa token nên không bao giờ in ra log.
 """
+import hashlib
+import hmac
 import logging
 import threading
 
@@ -23,9 +25,28 @@ def enabled() -> bool:
     return bool(settings.thingsboard_url)
 
 
+def dashboard_link() -> str | None:
+    """Link dashboard cho nút trên web. Chỉ nhận http / https: chặn `javascript:`, `data:`, `//host`... lọt vào thuộc tính href."""
+    url = (settings.thingsboard_dashboard_url or "").strip()
+    return url if url.lower().startswith(("http://", "https://")) else None
+
+
+def _pseudonym(student_id: str) -> str:
+    """Mã băm ổn định (HMAC-SHA256, cắt 12 ký tự hex): cùng sinh viên luôn ra cùng mã nên vẫn thống kê được, nhưng không đọc ngược ra mã thật."""
+    key = (settings.data_key or settings.secret_key).encode()
+    return hmac.new(key, student_id.encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def _student(student_id: str | None) -> str:
+    if not student_id:
+        return ""
+    return _pseudonym(student_id) if settings.thingsboard_anonymize_student_id else student_id
+
+
 def _payload(row: AccessLog) -> dict:
-    p = {"event": row.event, "result": row.result, "granted": int(row.result == AccessResult.GRANTED),
-         "reason": row.reason or "", "device": row.device or "", "student_id": row.student_id or ""}
+    # "granted" đếm LƯỢT VÀO: dòng door_event (cửa mở/đóng) đi kèm lượt vào nên không được tính thêm, nếu không biểu đồ đếm gấp đôi
+    p = {"event": row.event, "result": row.result, "granted": int(row.result == AccessResult.GRANTED and row.event != "door_event"),
+         "reason": row.reason or "", "device": row.device or "", "student_id": _student(row.student_id)}
     if row.confidence is not None:
         p["confidence"] = round(row.confidence, 3)
     if row.pad_score is not None:

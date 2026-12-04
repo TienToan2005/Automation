@@ -34,6 +34,10 @@ ALERT_TITLE = {
     "challenge_failed": "Không qua thử thách người thật",
     "face_mismatch": "Sai khuôn mặt (nghi dùng thẻ của người khác)",
     "revoked_card_used": "Thẻ đã thu hồi vừa được quẹt",
+    "outside_schedule": "Quẹt thẻ ngoài lịch được phép",
+    "pin_wrong": "Nghi dò mã PIN",
+    "door_forced": "Cửa bị mở trái phép (cạy cửa)",
+    "door_held_open": "Cửa mở quá lâu",
 }
 HISTORY = 200          # số thông báo gần nhất giữ trong bộ nhớ
 
@@ -88,7 +92,7 @@ def _snapshot_path(n: Notification) -> Path | None:
 
 def _send_telegram(n: Notification) -> None:
     base = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
-    text, photo = format_text(n), _snapshot_path(n)
+    text, photo = format_text(n), _snapshot_path(n) if settings.notify_send_snapshot else None
     if photo:   # ảnh nghi phạm đi kèm cảnh báo (caption tối đa 1024 ký tự)
         r = requests.post(f"{base}/sendPhoto", timeout=10, data={"chat_id": settings.telegram_chat_id, "caption": text[:1024]},
                           files={"photo": (photo.name, photo.read_bytes(), "image/jpeg")})

@@ -5,6 +5,7 @@ from sqlalchemy import DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.clock import utcnow
+from ..core.crypto import decrypt_text, encrypt_text
 from ..core.database import Base
 from .enums import Role, UserStatus
 
@@ -21,6 +22,7 @@ class User(Base):
     suspend_reason: Mapped[str] = mapped_column(String(200), default="")
     face_embedding: Mapped[str | None] = mapped_column(Text, nullable=True)   # JSON, 512 float đã chuẩn hóa
     face_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)   # PBKDF2 như mật khẩu; None = chưa đặt PIN
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     cards: Mapped[list["Card"]] = relationship(back_populates="user", cascade="all, delete-orphan")  # noqa: F821
@@ -28,6 +30,10 @@ class User(Base):
     @property
     def has_face(self) -> bool:
         return self.face_embedding is not None
+
+    @property
+    def has_pin(self) -> bool:
+        return self.pin_hash is not None
 
     @property
     def is_admin(self) -> bool:
@@ -38,8 +44,11 @@ class User(Base):
         return self.status == UserStatus.ACTIVE
 
     def get_embedding(self) -> list[float] | None:
-        return json.loads(self.face_embedding) if self.face_embedding else None
+        if not self.face_embedding:
+            return None
+        plain = decrypt_text(self.face_embedding)
+        return json.loads(plain) if plain else None
 
     def set_embedding(self, embedding: list[float] | None) -> None:
-        self.face_embedding = json.dumps(embedding) if embedding is not None else None
+        self.face_embedding = encrypt_text(json.dumps(embedding)) if embedding is not None else None
         self.face_enrolled_at = utcnow() if embedding is not None else None

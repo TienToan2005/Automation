@@ -12,6 +12,7 @@ class Heartbeat(BaseModel):
     uptime_s: int = 0
     ip: str = ""
     tries: int = 0
+    door: int | None = None          # cảm biến cửa: 1 = cánh cửa đang mở, 0 = đóng, không gửi = không có cảm biến
 
 
 class DeviceCommand(BaseModel):
@@ -34,6 +35,7 @@ class DeviceStatus(BaseModel):
     uptime_s: int
     ip: str
     tries: int
+    door: int | None = None
 
 
 class RemoteCommandRequest(BaseModel):

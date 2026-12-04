@@ -16,6 +16,23 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(DATA_DIR / 'lab.db').as_posix()}"
     secret_key: str = DEFAULT_SECRET_KEY
     token_ttl_hours: int = 8
+    login_window_s: int = 900                     # cửa sổ đếm đăng nhập sai; hết giờ này bộ đếm tự nhẹ đi, bị khóa thì chờ đúng chừng đó
+    login_pair_limit: int = 5                     # sai 5 lần cùng một tài khoản từ cùng một địa chỉ -> khóa
+    login_ip_limit: int = 20                      # sai 20 lần bất kỳ tài khoản nào từ cùng một địa chỉ -> khóa (chống thử nhiều tài khoản)
+    hide_device_api_from_internet: bool = True    # yêu cầu từ Internet (qua Cloudflare) không được gọi đường của board / AI và xem /docs
+    data_key: str = ""                            # khóa Fernet mã hóa vector khuôn mặt trong DB (python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"). PHẢI sao lưu riêng
+    snapshot_retention_days: int = 30             # ảnh chụp người lạ / nghi giả mạo quá số ngày này thì xóa; 0 = giữ mãi
+    notify_send_snapshot: bool = True             # false: Telegram / Email không gửi kèm ảnh khuôn mặt (dữ liệu cá nhân rời khỏi hệ thống)
+    thingsboard_anonymize_student_id: bool = False   # true: ThingsBoard chỉ nhận mã băm ổn định thay vì mã sinh viên thật
+    pin_step_s: int = 30                          # thời gian nhập PIN sau khi quẹt thẻ
+    pin_attempts_per_session: int = 3             # sai chừng này lần trong một phiên thì kết thúc phiên + cảnh báo dò mã
+    pin_lock_threshold: int = 5                   # tổng số lần sai PIN của một thẻ trong cửa sổ thì khóa tạm thẻ
+    pin_window_s: int = 600
+    pin_required: bool = False                    # true: người chưa đặt PIN không vào được; false: bỏ qua bước PIN
+    door_forced_grace_s: int = 5                  # cửa mở trong chừng này giây sau khi relay khóa lại vẫn coi là hợp lệ
+    door_open_alert_s: int = 30                   # cửa mở lâu hơn thì cảnh báo "cửa mở quá lâu"
+    tz_offset_hours: int = 7                      # múi giờ dùng cho lịch ra vào (Việt Nam UTC+7)
+    cookie_secure: bool = False                   # true khi web chỉ truy cập qua HTTPS (tunnel / proxy): cookie đăng nhập chỉ gửi qua HTTPS
 
     # Token giữa các service / thiết bị (xem docs/api-spec.md)
     service_token: str = "dev-service-token"      # AI Service -> Backend (X-Service-Token)
@@ -53,6 +70,9 @@ class Settings(BaseSettings):
 
     # ThingsBoard (tùy chọn): https://thingsboard.cloud/api/v1/<TOKEN>/telemetry. Để trống = tắt. Xem services/thingsboard.py
     thingsboard_url: str = ""
+    # Link dashboard ThingsBoard cho nút "Giám sát" trên trang Tổng quan (CHỈ admin thấy). Mỗi máy tự đặt link phù hợp với tài khoản
+    # ThingsBoard của mình. Link riêng tư chỉ mở được sau khi đăng nhập ThingsBoard; chỉ nhận http(s). Để trống = không có nút.
+    thingsboard_dashboard_url: str = ""
 
     # Chính sách xác thực / khóa tạm (xem docs/NGHIEP_VU_XAC_THUC.md). Giá trị khởi điểm, cần hiệu chỉnh bằng dữ liệu thật.
     session_grace_s: int = 5                      # phiên hết hạn sau face_timeout_s + ngần này giây (bù độ trễ mạng)

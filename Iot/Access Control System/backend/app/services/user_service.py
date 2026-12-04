@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..core.clock import utcnow
 from ..core.config import settings
 from ..core.security import hash_password
-from ..models import Card, CardStatus, Role, User, UserStatus
+from ..models import AccessSchedule, Card, CardStatus, Role, User, UserStatus
 from ..schemas.user import UserCreate, UserUpdate
 from . import ai_client
 from .audit import audit
@@ -176,11 +176,22 @@ def activate_user(db: Session, admin: User, user: User) -> User:
     return user
 
 
+def set_pin(db: Session, actor: User, user: User, pin: str | None) -> User:
+    """Đặt / xóa mã PIN (lớp xác thực thứ 2). Chỉ lưu bản băm; nhật ký ghi việc thay đổi, không ghi mã."""
+    user.pin_hash = hash_password(pin) if pin else None
+    who = "tự " if actor.id == user.id else ""
+    audit(db, actor, f"{who}{'Đặt' if pin else 'Xóa'} mã PIN", user.student_id)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
 def delete_user(db: Session, admin: User, user: User) -> None:
     """Offboarding: xóa tài khoản, thẻ và vector khuôn mặt. Nhật ký ra vào được giữ lại."""
     if user.id == admin.id:
         raise HTTPException(400, "Không thể tự xóa tài khoản của chính mình")
     audit(db, admin, "Xóa người dùng (offboarding)", user.student_id)
+    db.query(AccessSchedule).filter(AccessSchedule.user_id == user.id).delete()      # lịch riêng đi theo tài khoản
     db.delete(user)
     db.commit()
 

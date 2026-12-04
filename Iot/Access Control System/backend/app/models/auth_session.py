@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.clock import utcnow
@@ -25,6 +25,9 @@ class AuthSession(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    needs_pin: Mapped[bool] = mapped_column(Boolean, default=False)   # phiên phải qua bước PIN trước khi bật camera
+    pin_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)   # số lần THỬ SAI MẶT đã ghi trong phiên (phiên vẫn mở)
 
     @property

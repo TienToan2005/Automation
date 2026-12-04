@@ -51,6 +51,7 @@
     </div>
   </form>
 </div>
+<div class="card" id="scheduleBox"></div>
 <div class="card table-wrap">
   <table>
     <thead><tr><th>Mã SV</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Khuôn mặt</th><th>Thẻ</th><th></th></tr></thead>
@@ -59,6 +60,7 @@
 </div>
 {% endblock %}
 {% block script %}
+<script src="/static/schedule.js"></script>
 <script>
 async function load() {
   const users = await api("/api/v1/users");
@@ -72,5 +74,6 @@ async function load() {
 }
 setupGuidedEnroll(document.getElementById("f"), {{ MIN_FACE_IMAGES }}, load);
 load();
+setupSchedules(document.getElementById("scheduleBox"), null);
 </script>
 {% endblock %}

@@ -77,6 +77,18 @@ cd ai_service
 
 Khi khởi động AI in địa chỉ đã **che token** (`.../api/v1/***/telemetry`).
 
+### 5.2b. Nút "Giám sát ThingsBoard" trên web (chỉ admin)
+Đặt link dashboard vào `.env` gốc để trang **Tổng quan** của web có nút mở dashboard trong tab mới:
+
+```
+LAB_THINGSBOARD_DASHBOARD_URL=https://thingsboard.cloud/dashboards/shared/<ID-CUSTOMER>/<ID-DASHBOARD>
+```
+
+- Chỉ **admin** thấy nút (link đi qua API `/system/status` dành cho admin, không nằm trong HTML). Để trống thì không có nút.
+- Chỉ nhận link bắt đầu bằng `http://` hoặc `https://`.
+- Link **riêng tư** chỉ mở được sau khi đăng nhập ThingsBoard bằng tài khoản được cấp quyền. Tài khoản **Customer** dùng dạng `/dashboards/shared/<customer>/<dashboard>`; tài khoản tenant dùng `/dashboards/all/<dashboard>`. Mỗi máy tự đặt link đúng với tài khoản của người dùng máy đó.
+- Token thiết bị chỉ dùng để **gửi** dữ liệu, không dùng để xem hay đăng nhập.
+
 ### 5.3. Kiểm tra nhanh bằng tay (không cần chạy hệ thống)
 
 ```powershell

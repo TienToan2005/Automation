@@ -167,3 +167,30 @@ mặc định hằng). Đã chạy trên DB thật: giữ nguyên 2 thẻ, 3 ng�
 8. **Thu hồi / vô hiệu / hết hạn:** thao tác trên web, quẹt thẻ → OLED hiện đúng lý do; chờ hết cooldown thì thẻ thu hồi vẫn bị từ chối.
 9. **Quẹt liên tục:** quẹt cùng thẻ > 6 lần / phút → "THAO TAC QUA NHANH".
 10. **AI hỏng:** tắt AI, quẹt thẻ hợp lệ → "HE THONG BAN", thẻ không bị tính sai, không mở cửa.
+
+## Quyền ra vào theo lịch
+
+- Mỗi khung giờ gồm: thứ trong tuần, giờ bắt đầu, giờ kết thúc, tùy chọn ngày bắt đầu / kết thúc. Giờ tính theo giờ Việt Nam (`LAB_TZ_OFFSET_HOURS=7`).
+- **Lịch chung** (trang Người dùng) áp dụng cho sinh viên không có lịch riêng. **Lịch riêng** (trang chi tiết người dùng) thay thế lịch chung.
+- Không có lịch nào: vào được mọi lúc. Admin không bị giới hạn. Nút trong và mở cửa từ xa không bị ảnh hưởng.
+- Giờ bắt đầu lớn hơn giờ kết thúc là ca qua đêm, tính theo ngày bắt đầu ca. Đúng giờ kết thúc là hết quyền.
+- Quẹt thẻ ngoài lịch: từ chối với lý do `outside_schedule`, tạo một cảnh báo mức trung bình (web, Telegram) cho tới khi admin xử lý. **Không** tính vào bộ đếm khóa thẻ.
+- Quyền được kiểm tra lại khi AI báo kết quả: hết giờ trong lúc quét mặt thì không mở cửa.
+- API (chỉ admin): `GET /api/v1/schedules?user_id=`, `POST /api/v1/schedules`, `DELETE /api/v1/schedules/{id}`. Mọi thay đổi được ghi audit.
+
+## Mã PIN (lớp xác thực thứ 2: thẻ → PIN → khuôn mặt)
+
+- Admin đặt / xóa PIN ở trang chi tiết người dùng; sinh viên tự đặt ở trang cá nhân (phải nhập lại mật khẩu). PIN 4-8 chữ số, chỉ lưu bản băm PBKDF2 như mật khẩu.
+- Quẹt thẻ hợp lệ của người có PIN: phiên chuyển sang bước nhập PIN (`pin_step_s`, mặc định 30 giây), **chưa bật camera**. Keypad: số để nhập, `*` xóa, `#` xác nhận.
+- PIN đúng: bắt đầu quét mặt. Sai: còn lần thử thì nhập lại; sai `pin_attempts_per_session` lần (3) thì phiên bị từ chối (`pin_wrong`) và có cảnh báo **"Nghi dò mã PIN"** (web, Telegram).
+- Sai PIN là bằng chứng an ninh: `pin_lock_threshold` lần sai (5) trong `pin_window_s` (10 phút) thì khóa tạm thẻ 5/15/30 phút như các lỗi khác; cửa cũng tính vào 3 lần sai liên tiếp của thiết bị.
+- Kết quả khuôn mặt gửi tới khi phiên chưa qua bước PIN bị từ chối (`pin_not_verified`).
+- Người chưa đặt PIN bỏ qua bước này. Muốn bắt buộc mọi người: `LAB_PIN_REQUIRED=true` (khi đó người chưa có PIN bị từ chối `pin_not_set`).
+- API: `POST /api/v1/access/session/{id}/pin` (thiết bị), `POST|DELETE /api/v1/users/{id}/pin` (admin), `POST /api/v1/auth/me/pin` (chính mình).
+
+## Cảm biến cửa (MC-38)
+
+- Board gửi trạng thái cánh cửa trong heartbeat (`door`: 1 mở, 0 đóng) và gửi ngay khi cửa đổi trạng thái.
+- **Cạy cửa / mở cưỡng bức** (`door_forced`, cảnh báo HIGH): cánh cửa mở trong khi khóa đang đóng và đã khóa lại quá `door_forced_grace_s` (5 giây).
+- **Cửa mở quá lâu** (`door_held_open`, cảnh báo MEDIUM): mở quá `door_open_alert_s` (30 giây), mỗi lần mở chỉ báo một lần.
+- Mỗi lần cửa mở / đóng được ghi vào nhật ký (`door_opened`, `door_closed`). Board không có cảm biến thì không gửi `door` và không có các sự kiện này.

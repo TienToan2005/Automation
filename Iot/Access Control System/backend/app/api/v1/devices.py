@@ -10,7 +10,7 @@ from ...core.config import settings
 from ...core.database import get_db
 from ...models import AccessLog, AccessResult, Alert, LogEvent, User
 from ...schemas.device import DeviceStatus, EmergencyOpen, Heartbeat, HeartbeatResponse, RemoteCommandRequest
-from ...services import access_service, ai_client
+from ...services import access_service, ai_client, thingsboard
 from ...services.device_registry import registry
 from ...services.notifier import channels as notifier_channels, notifier
 from ..deps import require_admin, require_device
@@ -25,6 +25,8 @@ def heartbeat(body: Heartbeat, db: Session = Depends(get_db)):
     for kind in events:                      # "online" khi mới kết nối / kết nối lại, "lockout" khi vừa bị khóa tạm
         if kind in ("door_unlocked", "door_locked"):
             access_service.log_door_event(db, body.device_id, kind == "door_unlocked")
+        elif kind in ("door_opened", "door_closed", "door_forced", "door_held_open"):
+            access_service.log_door_sensor(db, body.device_id, kind, forced="door_forced" in events)
         else:
             notifier.device_event(kind, body.device_id, body)
     return {"commands": commands}
@@ -64,4 +66,5 @@ def system_status(_: User = Depends(require_admin), db: Session = Depends(get_db
         "ai": ai_client.health(),
         "default_device_id": settings.default_device_id,
         "notify": notifier_channels(),
+        "thingsboard": {"push": thingsboard.enabled(), "dashboard_url": thingsboard.dashboard_link()},
     }

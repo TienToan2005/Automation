@@ -6,6 +6,7 @@ import os
 import sys
 import time
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -197,3 +198,66 @@ def test_pad_is_scored_during_a_blink_challenge():
     ch = liveness.LivenessChallenge(ctype="blink")
     ch.debug = 5.0                     # với chớp mắt, debug không phải độ lệch đầu
     assert main.pad_applicable(ch) is True
+
+
+# ---------- Camera lắp ngược trong mô hình: AI xoay / lật hình ngay khi đọc, không cần nạp lại firmware ----------
+SAMPLE = np.arange(2 * 3 * 3, dtype=np.uint8).reshape(2, 3, 3)       # khung bất đối xứng 2 cao x 3 rộng
+
+
+def test_transform_frame_rotations_and_mirror():
+    t = main.transform_frame
+    assert (t(SAMPLE, 0, False) == SAMPLE).all()
+    assert (t(SAMPLE, 180, False) == np.rot90(SAMPLE, 2)).all()
+    assert (t(SAMPLE, 90, False) == np.rot90(SAMPLE, -1)).all()          # 90 độ theo chiều kim đồng hồ
+    assert (t(SAMPLE, 270, False) == np.rot90(SAMPLE, 1)).all()
+    assert (t(SAMPLE, 0, True) == SAMPLE[:, ::-1]).all()
+    assert (t(SAMPLE, 180, True) == np.rot90(SAMPLE, 2)[:, ::-1]).all()
+
+
+def test_rotation_by_180_keeps_handedness_but_a_vertical_flip_alone_does_not():
+    """Xoay 180 độ giữ nguyên chiều trái-phải (thử thách quay trái / phải không đảo); chỉ lật dọc thì đảo, nên dùng xoay."""
+    rotated = main.transform_frame(SAMPLE, 180, False)
+    assert (rotated[:, ::-1] == SAMPLE[::-1]).all()          # xoay 180 = lật dọc + lật ngang
+
+
+@pytest.mark.parametrize("raw, expected", [("0", 0), ("90", 90), ("180", 180), ("270", 270), ("", 0), ("45", 0), ("abc", 0), ("-90", 270)])
+def test_rotate_setting_is_parsed_safely(raw, expected):
+    assert main.parse_rotate(raw) == expected
+
+
+class ScriptedCapture:
+    def __init__(self):
+        self.sent = False
+
+    def read(self):
+        if not self.sent:
+            self.sent = True
+            return True, SAMPLE.copy()
+        time.sleep(0.005)
+        return False, None
+
+    def release(self):
+        pass
+
+
+def test_camera_stream_delivers_the_corrected_frame(monkeypatch):
+    monkeypatch.setattr(main.cv2, "VideoCapture", lambda *a, **k: ScriptedCapture())
+    cam = main.CameraStream("http://esp32/stream", skip=0, rotate=180, mirror=False)
+    try:
+        assert cam.wait_first_frame(timeout=2.0)
+        frame, _ = cam.latest()
+        assert (frame == np.rot90(SAMPLE, 2)).all()
+    finally:
+        cam.release()
+
+
+def test_camera_stream_defaults_come_from_the_environment_settings(monkeypatch):
+    monkeypatch.setattr(main, "CAMERA_ROTATE", 180)
+    monkeypatch.setattr(main, "CAMERA_MIRROR", False)
+    monkeypatch.setattr(main.cv2, "VideoCapture", lambda *a, **k: ScriptedCapture())
+    cam = main.CameraStream("http://esp32/stream", skip=0)
+    try:
+        assert cam.wait_first_frame(timeout=2.0)
+        assert (cam.latest()[0] == np.rot90(SAMPLE, 2)).all()
+    finally:
+        cam.release()

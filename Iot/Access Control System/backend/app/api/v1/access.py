@@ -10,7 +10,7 @@ from ...core.clock import local_day_start_utc, utcnow
 from ...core.config import SNAPSHOT_DIR
 from ...core.database import get_db
 from ...models import AccessLog, Alert, User
-from ...schemas.access import (AccessLogPage, AlertOut, CardScan, ExitEvent, ResolveBody, SessionStatus, VerifyEvent)
+from ...schemas.access import (AccessLogPage, AlertOut, CardScan, ExitEvent, PinEntry, ResolveBody, SessionStatus, VerifyEvent)
 from ...services import access_service as svc
 from ..deps import current_user, require_admin, require_device, require_service
 
@@ -33,6 +33,12 @@ def verify(body: VerifyEvent, db: Session = Depends(get_db)):
 @router.get("/access/session/{session_id}", response_model=SessionStatus, dependencies=[Depends(require_device)])
 def session_status(session_id: str, db: Session = Depends(get_db)):
     return svc.get_session_status(db, session_id)
+
+
+@router.post("/access/session/{session_id}/pin", dependencies=[Depends(require_device)])
+def enter_pin(session_id: str, body: PinEntry, db: Session = Depends(get_db)):
+    code, content = svc.handle_pin(db, session_id, body.pin)
+    return JSONResponse(status_code=code, content=content)
 
 
 @router.post("/access/session/{session_id}/cancel", dependencies=[Depends(require_device)])

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from ...core.database import get_db
 from ...models import User
-from ...schemas.user import CardActionBody, CardCreate, CardExpiryBody, FaceEnrollResult, ReasonBody, UserCreate, UserOut, UserUpdate
+from ...schemas.user import CardActionBody, CardCreate, CardExpiryBody, FaceEnrollResult, PinBody, ReasonBody, UserCreate, UserOut, UserUpdate
 from ...services import user_service as svc
 from ..deps import current_user, require_admin
 
@@ -89,6 +89,16 @@ def delete_user(user_id: int, admin: User = Depends(require_admin), db: Session 
 
 
 # ------------------------------ Thẻ RFID ------------------------------
+@router.post("/users/{user_id}/pin", response_model=UserOut)
+def set_pin(user_id: int, body: PinBody, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return svc.set_pin(db, admin, svc.get_or_404(db, user_id), body.pin)
+
+
+@router.delete("/users/{user_id}/pin", response_model=UserOut)
+def clear_pin(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return svc.set_pin(db, admin, svc.get_or_404(db, user_id), None)
+
+
 @router.post("/users/{user_id}/cards", response_model=UserOut, status_code=201)
 def add_card(user_id: int, body: CardCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     return svc.add_card(db, admin, svc.get_or_404(db, user_id), body.uid)

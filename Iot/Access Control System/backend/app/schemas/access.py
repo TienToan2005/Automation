@@ -34,6 +34,10 @@ class ExitEvent(BaseModel):
     device_id: str = ""
 
 
+class PinEntry(BaseModel):
+    pin: str
+
+
 class SessionStatus(BaseModel):
     """ESP32 poll để biết phiên quét mặt đã xong chưa (kèm gợi ý hiển thị OLED)."""
     status: str                       # pending | granted | denied | timeout | cancelled

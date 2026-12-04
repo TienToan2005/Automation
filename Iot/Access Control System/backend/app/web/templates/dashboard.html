@@ -27,6 +27,15 @@
   </div>
 </div>
 
+<div class="card" id="tbBox" hidden>
+  <h2>Giám sát ThingsBoard</h2>
+  <p class="muted">Biểu đồ xu hướng, sức khỏe thiết bị và cảnh báo theo thời gian. Chỉ quản trị viên thấy mục này. Dashboard riêng tư: cần đăng nhập tài khoản ThingsBoard được cấp quyền.</p>
+  <div class="row" style="justify-content:space-between">
+    <div id="tbState" class="muted"></div>
+    <a class="btn" id="tbLink" target="_blank" rel="noopener noreferrer" href="#">Mở dashboard ThingsBoard</a>
+  </div>
+</div>
+
 <div class="card">
   <h2>Hoạt động gần đây</h2>
   <div class="table-wrap"><table>
@@ -53,6 +62,12 @@ async function loadStatus() {
     stat(s.today_granted, "Lượt vào hôm nay") + stat(s.today_denied, "Lượt từ chối hôm nay", s.today_denied ? "bad-text" : "") +
     stat(s.open_alerts, "Cảnh báo chưa xử lý", s.open_alerts ? "bad-text" : "") +
     stat(`${s.enrolled}/${s.users}`, "Đã đăng ký khuôn mặt") + stat(aiTxt, "AI Service", aiBad ? "bad-text" : "");
+  const tb = s.thingsboard || {};      // nút chỉ hiện khi đã cấu hình link; link không nằm trong HTML mà đi qua API chỉ dành cho admin
+  document.getElementById("tbBox").hidden = !tb.dashboard_url;
+  if (tb.dashboard_url) {
+    document.getElementById("tbLink").href = tb.dashboard_url;
+    document.getElementById("tbState").innerHTML = `<span class="badge ${tb.push ? "ok" : "warn"}">Đẩy dữ liệu: ${tb.push ? "bật" : "chưa cấu hình"}</span>`;
+  }
   const nt = s.notify, chip = (name, on) => `<span class="badge ${on ? "ok" : "warn"}">${name}: ${on ? "bật" : "chưa cấu hình"}</span>`;
   document.getElementById("notifyChannels").innerHTML = chip("Chuông web", true) + " " + chip("Telegram", nt.telegram) + " " + chip("Email", nt.email) +
     `<div style="margin-top:6px">Đẩy ra Telegram / Email từ mức <b>${LEVEL_VI[nt.min_level] || esc(nt.min_level)}</b>; mỗi loại sự kiện tối đa 1 tin / ${nt.cooldown_s} giây.</div>`;
@@ -69,7 +84,7 @@ async function loadDevices() {
         <b>${esc(d.device_id)}</b>
         ${d.online ? '<span class="badge ok">Online</span>' : `<span class="badge bad">Offline (${d.last_seen_s}s trước)</span>`}
         <div class="muted">${d.online ? esc(STATE_LABEL[d.state] || d.state) : "Mất kết nối"}
-          &middot; Khóa: <b>${d.relay ? "MỞ" : "ĐÓNG"}</b> &middot; WiFi ${d.rssi ?? "?"} dBm &middot; Uptime ${d.uptime_s}s &middot; ${esc(d.ip)}</div>
+          &middot; Khóa: <b>${d.relay ? "MỞ" : "ĐÓNG"}</b>${d.door == null ? "" : ` &middot; Cánh cửa: <b>${d.door ? "ĐANG MỞ" : "đóng"}</b>`} &middot; WiFi ${d.rssi ?? "?"} dBm &middot; Uptime ${d.uptime_s}s &middot; ${esc(d.ip)}</div>
       </div>
       ${d.state === "LOCKOUT" && d.online ? `<button class="secondary small" onclick="resetLockout('${esc(d.device_id)}')">Gỡ khóa tạm</button>` : ""}
     </div>`).join("") : '<p class="muted">Chưa có thiết bị nào kết nối. Hãy cấp nguồn cho ESP32 và kiểm tra WiFi.</p>';
