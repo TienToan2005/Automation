@@ -1,0 +1,26 @@
+# Chỉ chạy backend trong Docker: docker compose up -d --build   (xem docs/HUONG_DAN_CHAY.md mục 4)
+# AI Service chạy trực tiếp trên Windows bằng ai_service/start_ai.ps1 (cần GPU, camera, cửa sổ xem hình).
+services:
+  backend:
+    build: ./backend
+    ports: ["8080:8080"]
+    container_name: backend
+    environment:
+      LAB_AI_BASE_URL: ${LAB_AI_BASE_URL:-http://host.docker.internal:5050}   # AI chạy trực tiếp trên Windows (GPU, camera), không chạy trong Docker
+      LAB_SECRET_KEY: ${LAB_SECRET_KEY:-doi-thanh-chuoi-ngau-nhien-dai-it-nhat-32-ky-tu}
+      LAB_SERVICE_TOKEN: ${LAB_SERVICE_TOKEN:-dev-service-token}
+      LAB_DEVICE_TOKEN: ${LAB_DEVICE_TOKEN:-dev-device-token}
+      LAB_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-admin123}
+      LAB_COOKIE_SECURE: ${LAB_COOKIE_SECURE:-false}      # true khi chỉ truy cập qua HTTPS (tunnel)
+      LAB_DATA_KEY: ${LAB_DATA_KEY:-}                 # khóa mã hóa vector khuôn mặt trong DB (sao lưu riêng, mất là mất dữ liệu khuôn mặt)
+      LAB_SNAPSHOT_RETENTION_DAYS: ${LAB_SNAPSHOT_RETENTION_DAYS:-30}
+      LAB_NOTIFY_SEND_SNAPSHOT: ${LAB_NOTIFY_SEND_SNAPSHOT:-true}
+      LAB_THINGSBOARD_ANONYMIZE_STUDENT_ID: ${LAB_THINGSBOARD_ANONYMIZE_STUDENT_ID:-false}
+      LAB_TELEGRAM_BOT_TOKEN: ${LAB_TELEGRAM_BOT_TOKEN:-}
+      LAB_TELEGRAM_CHAT_ID: ${LAB_TELEGRAM_CHAT_ID:-}
+      LAB_THINGSBOARD_DASHBOARD_URL: ${LAB_THINGSBOARD_DASHBOARD_URL:-}   # link nút "Giám sát ThingsBoard" (chỉ admin thấy)
+      LAB_THINGSBOARD_URL: ${LAB_THINGSBOARD_URL:-}   # tùy chọn: https://thingsboard.cloud/api/v1/<TOKEN>/telemetry
+    volumes: ["lab-data:/srv/data"]
+    restart: unless-stopped
+volumes:
+  lab-data:

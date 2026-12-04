@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Người dùng{% endblock %}
+{% block content %}
+<h1>Người dùng</h1>
+<div class="card">
+  <h2>Thêm người dùng mới</h2>
+  <form id="f">
+    <div class="enroll-grid">
+      <div>
+        <div class="fields">
+          <label>Mã sinh viên<input name="student_id" required autocomplete="off"></label>
+          <label>Họ tên<input name="full_name" required autocomplete="off"></label>
+          <label>Mã thẻ RFID (UID)<input name="card_uid" placeholder="04A1B2C3" autocomplete="off"></label>
+          <label>Phân quyền<select name="role"><option value="student">Sinh viên</option><option value="admin">Admin</option></select></label>
+          <label class="full">Mật khẩu ban đầu<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+        </div>
+        <p class="muted" style="margin:14px 0 6px">Quét khuôn mặt: làm theo hướng dẫn trên camera (nhìn thẳng, quay đầu sang trái, quay đầu sang phải, chớp mắt). Hệ thống tự chụp khi bạn làm đúng. Ảnh chụp từ màn hình hoặc ảnh in sẽ bị từ chối.</p>
+        <div class="row">
+          <button id="addSubmit" type="submit" disabled>Thêm người dùng</button>
+          <span class="muted">Đã hoàn thành <b id="okCount">0/4</b> bước</span>
+        </div>
+      </div>
+      <div class="face-scan">
+        <div class="scan-stage" id="camBox" data-step="">
+          <div class="scan-disc">
+            <span class="placeholder">Camera đang tắt</span>
+            <video id="cam" autoplay playsinline muted></video>
+            <span class="scan-done" aria-hidden="true">✓</span>
+          </div>
+          <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+            <circle class="seg pending" cx="100" cy="100" r="95" stroke-dasharray="137 460" transform="rotate(-86 100 100)"/>
+            <circle class="seg pending" cx="100" cy="100" r="95" stroke-dasharray="137 460" transform="rotate(4 100 100)"/>
+            <circle class="seg pending" cx="100" cy="100" r="95" stroke-dasharray="137 460" transform="rotate(94 100 100)"/>
+            <circle class="seg pending" cx="100" cy="100" r="95" stroke-dasharray="137 460" transform="rotate(184 100 100)"/>
+          </svg>
+          <span class="scan-arrow left" aria-hidden="true">‹</span>
+          <span class="scan-arrow right" aria-hidden="true">›</span>
+        </div>
+        <ul class="scan-steps" id="scanSteps" aria-label="Các bước quét khuôn mặt"></ul>
+        <div class="scan-instruction" id="scanInstruction" role="status" aria-live="polite">Bấm "Bắt đầu quét khuôn mặt"</div>
+        <div class="scan-hint" id="scanHint" aria-live="polite"></div>
+        <div class="row scan-actions">
+          <button id="scanStart" type="button">Bắt đầu quét khuôn mặt</button>
+          <button class="secondary" id="scanRetry" type="button" hidden>Thử lại bước này</button>
+          <button class="secondary" id="scanSkip" type="button" hidden>Bỏ qua bước chớp mắt</button>
+          <button class="secondary" id="camStop" type="button" hidden>Dừng</button>
+        </div>
+        <div id="scanStatus" class="scan-status" role="status" aria-live="polite">Điền thông tin bên trái, rồi bấm "Bắt đầu quét khuôn mặt".</div>
+        <div id="shots" class="shots"></div>
+      </div>
+    </div>
+  </form>
+</div>
+<div class="card" id="scheduleBox"></div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Mã SV</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Khuôn mặt</th><th>Thẻ</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+{% endblock %}
+{% block script %}
+<script src="/static/schedule.js"></script>
+<script>
+async function load() {
+  const users = await api("/api/v1/users");
+  document.getElementById("rows").innerHTML = users.map(u => `<tr>
+    <td>${esc(u.student_id)}</td><td>${esc(u.full_name)}</td>
+    <td>${u.role === "admin" ? "Admin" : "Sinh viên"}</td>
+    <td>${u.status === "active" ? '<span class="badge ok">Hoạt động</span>' : '<span class="badge bad">Bị khóa</span>'}</td>
+    <td>${u.has_face ? '<span class="badge ok">Đã đăng ký</span>' : '<span class="badge warn">Chưa có</span>'}</td>
+    <td>${u.cards.map(c => esc(c.uid) + ({ active: "", temporarily_locked: " (tạm khóa)", expired: " (hết hạn)", disabled: " (vô hiệu)", revoked: " (thu hồi)" }[c.effective_status] || "")).join(", ")}</td>
+    <td><a class="btn small" href="/users/${u.id}">Chi tiết</a></td></tr>`).join("");
+}
+setupGuidedEnroll(document.getElementById("f"), {{ MIN_FACE_IMAGES }}, load);
+load();
+setupSchedules(document.getElementById("scheduleBox"), null);
+</script>
+{% endblock %}
