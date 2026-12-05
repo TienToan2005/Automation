@@ -22,6 +22,7 @@ class _Device:
     door_open_since: float | None = None
     held_notified: bool = False                      # đã báo "cửa mở quá lâu" cho lần mở hiện tại
     last_relay_on: float = 0.0                       # lần cuối relay còn mở khóa (để phân biệt mở hợp lệ với cạy cửa)
+    last_forced_alert: float | None = None           # lần cuối báo cạy cửa (chống dồn cảnh báo khi cửa rung)
 
 
 class DeviceRegistry:
@@ -70,7 +71,9 @@ class DeviceRegistry:
             dev.door_open_since, dev.held_notified = now, False
             if prev == 0:                              # lần đầu thấy thiết bị: chỉ ghi nhận trạng thái, không báo
                 out.append("door_opened")
-                if not hb.relay and now - dev.last_relay_on > settings.door_forced_grace_s:
+                cooled = dev.last_forced_alert is None or now - dev.last_forced_alert >= settings.door_forced_cooldown_s
+                if not hb.relay and now - dev.last_relay_on > settings.door_forced_grace_s and cooled:
+                    dev.last_forced_alert = now
                     out.append("door_forced")
         elif not hb.door and prev:
             dev.door_open_since = None

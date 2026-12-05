@@ -7,20 +7,25 @@
 #include <Adafruit_SSD1306.h>
 #include <Keypad.h>
 
-// Kiem soat ra vao 2 lop: quet the -> quet mat -> mo khoa. ESP32 chi giao tiep voi BACKEND
+// Kiem soat ra vao: quet the -> (PIN neu nguoi dung co dat) -> quet mat -> mo khoa. ESP32 chi giao tiep voi BACKEND
 // (Iot/backend, FastAPI cong 8080); backend moi la noi goi AI va quyet dinh mo cua.
 //   1. Nhap ma the (toi da 12 ky tu, # xac nhan) -> POST /api/v1/access/card-scan
-//        202 pending  -> chuyen sang quet mat (backend da kich hoat AI)
+//        202 enter_pin -> nhap PIN tren ban phim (# gui) -> POST /api/v1/access/session/<id>/pin
+//        202 scan_face -> chuyen sang quet mat (backend da kich hoat AI)
 //        403 forbidden -> hien ly do
+//   Cam bien cua (MC-38) mo phong bang cong tac gat: gui trong heartbeat de backend bao cay cua / cua mo qua lau.
 //   2. Poll GET /api/v1/access/session/<id> moi 500 ms: granted | denied | timeout | pending(+goi y)
 //   3. Heartbeat POST /api/v1/device/heartbeat moi 3 s: bao trang thai, nhan lenh tu web
 //        (open_lock = mo cua tu xa, reset_lockout = go khoa tam)
 // Wokwi khong co dau doc RFID: ma the nhap bang ban phim, backend coi do la UID cua the.
-#define PIN_SDA 3
-#define PIN_SCL 8
-#define PIN_RELAY 13
-#define PIN_EXIT 9        // nut mo cua phia trong
-#define PIN_PIR 47        // phat hien co nguoi
+// So chan giong mach that (firmware/include/config.h), rieng ban phim: mach that qua PCF8574 (I2C 0x20),
+// Wokwi khong co PCF8574 nen ban phim noi thang vao GPIO 4-7, 15-18 (cac chan con trong tren mach that).
+#define PIN_SDA 1
+#define PIN_SCL 14
+#define PIN_RELAY 21
+#define PIN_EXIT 47       // nut mo cua phia trong
+#define PIN_DOOR 2        // cam bien cua MC-38 (cong tac gat): noi GND = cua dong, ho = cua mo
+#define DOOR_OPEN_LEVEL HIGH
 
 // Wokwi for VS Code: host.wokwi.internal tro toi may tinh dang chay backend.
 #define WIFI_SSID "Wokwi-GUEST"
@@ -41,6 +46,8 @@ const unsigned long LOCKOUT_MS = 15000;
 const unsigned long FACE_TIMEOUT_MS = 31000;  // AI timeout 30s (AI_SCAN_TIMEOUT_S) + du phong mang
 const unsigned long POLL_MS = 500;
 const unsigned long HEARTBEAT_MS = 3000;
+const unsigned long PIN_TIMEOUT_MS = 30000;   // trung LAB_PIN_STEP_S cua backend
+const uint8_t PIN_MAX_LEN = 8;
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 
@@ -51,16 +58,18 @@ char keys[ROWS][COLS] = {
   {'4', '5', '6', 'B'},
   {'7', '8', '9', 'C'},
   {'*', '0', '#', 'D'}};
-byte rowPins[ROWS] = {1, 2, 42, 41};
-byte colPins[COLS] = {40, 39, 38, 37};
+byte rowPins[ROWS] = {18, 17, 16, 15};
+byte colPins[COLS] = {7, 6, 5, 4};
 Keypad keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 
 const uint8_t CARD_LEN = 12;   // toi da 12 ky tu (OLED hien duoc "Ma the: " + 12 ky tu)
 String cardInput = "";
+String pinInput = "";
+int doorState = -1;           // 1 mo, 0 dong, -1 chua doc
 
-enum State { WAIT_CARD, WAIT_FACE, UNLOCKED, LOCKOUT };
+enum State { WAIT_CARD, WAIT_FACE, UNLOCKED, LOCKOUT, WAIT_PIN };
 State state = WAIT_CARD;
-const char *STATE_NAMES[] = {"WAIT_CARD", "WAIT_FACE", "UNLOCKED", "LOCKOUT"};
+const char *STATE_NAMES[] = {"WAIT_CARD", "WAIT_FACE", "UNLOCKED", "LOCKOUT", "WAIT_PIN"};
 uint8_t tries = 0;
 unsigned long stateSince = 0;
 unsigned long unlockMs = UNLOCK_MS;
@@ -100,6 +109,10 @@ const char *denyText(const char *reason) {
   if (!strcmp(reason, "face_mismatch")) return "Sai khuon mat";
   if (!strcmp(reason, "spoof_pad")) return "Phat hien gia mao";
   if (!strcmp(reason, "challenge_failed")) return "Khong qua thu thach";
+  if (!strcmp(reason, "pin_wrong")) return "Sai PIN";
+  if (!strcmp(reason, "pin_not_set")) return "Chua dat PIN";
+  if (!strcmp(reason, "card_locked")) return "The tam khoa";
+  if (!strcmp(reason, "outside_schedule")) return "Ngoai gio cho phep";
   return "Bi tu choi";
 }
 
@@ -135,6 +148,13 @@ void showState() {
   if (state == WAIT_CARD) {
     String l2 = "Ma the: " + cardInput;
     drawScreen("QUET THE", l2.c_str(), buf);
+  } else if (state == WAIT_PIN) {
+    char stars[PIN_MAX_LEN + 8];
+    snprintf(stars, sizeof(stars), "PIN: %.*s_", (int)pinInput.length(), "********");
+    unsigned long elapsed = millis() - stateSince;
+    char l3[24];
+    snprintf(l3, sizeof(l3), "#=OK *=Xoa %lus", elapsed >= PIN_TIMEOUT_MS ? 0 : (PIN_TIMEOUT_MS - elapsed) / 1000 + 1);
+    drawScreen("NHAP PIN", stars, l3);
   } else if (state == WAIT_FACE) {
     // Day la man hinh DUY NHAT nguoi dung nhin thay khi dung truoc cua, nen dong chu TO la viec can lam ngay.
     // "Trai/phai" tinh theo ben cua chinh nguoi dung (khong phai ben cua camera).
@@ -176,7 +196,9 @@ void cancelSession() {
 }
 
 void setState(State s) {
-  if (state == WAIT_FACE && s != WAIT_FACE) cancelSession();   // roi buoc quet mat khi chua co ket luan
+  bool inSession = state == WAIT_FACE || state == WAIT_PIN;
+  if (inSession && s != WAIT_FACE && s != WAIT_PIN) cancelSession();   // roi phien (PIN / quet mat) khi chua co ket luan
+  if (s != WAIT_PIN) pinInput = "";
   state = s;
   stateSince = millis();
   digitalWrite(PIN_RELAY, s == UNLOCKED ? HIGH : LOW);
@@ -192,7 +214,7 @@ void setState(State s) {
     challengeType = "";
     challengeText = "";
     showState();
-    Serial.println(s == WAIT_CARD ? "[LOCK] Cho quet the" : "[LOCK] Cho quet mat");
+    Serial.println(s == WAIT_CARD ? "[LOCK] Cho quet the" : s == WAIT_PIN ? "[LOCK] Cho nhap PIN" : "[LOCK] Cho quet mat");
   }
 }
 
@@ -251,11 +273,72 @@ void submitCard(const String &uid) {
     challengeType = "";
     challengeText = "";
     lastPoll = millis();
-    Serial.printf("[CARD] Hop le: %s, phien %s\n", studentName.c_str(), sessionId.c_str());
-    setState(WAIT_FACE);
+    const char *action = doc["action"] | "scan_face";
+    Serial.printf("[CARD] Hop le: %s, phien %s, buoc tiep: %s\n", studentName.c_str(), sessionId.c_str(), action);
+    setState(!strcmp(action, "enter_pin") ? WAIT_PIN : WAIT_FACE);
     return;
   }
   fail(denyText(doc["data"]["reason"] | ""));
+}
+
+// Gui ma PIN len backend. Dung -> sang buoc quet mat; sai -> con lan thu thi nhap lai, het lan thi tu choi.
+void submitPin() {
+  drawScreen("KIEM TRA", "Dang xac thuc PIN");
+  JsonDocument req;
+  req["pin"] = pinInput;
+  pinInput = "";
+  String body, resp;
+  serializeJson(req, body);
+  int code = httpCall(true, "/api/v1/access/session/" + sessionId + "/pin", body, resp, 5000);
+  Serial.printf("[PIN] Gui ma PIN -> HTTP %d\n", code);   // khong bao gio in ma PIN
+  if (code <= 0) {
+    drawScreen("LOI MANG", "Nhap lai PIN");
+    delay(1200);
+    showState();
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, resp)) {
+    sessionId = "";
+    fail("Loi du lieu");
+    return;
+  }
+  if (code == 202) {
+    Serial.println("[PIN] Dung -> quet mat");
+    lastPoll = millis();
+    setState(WAIT_FACE);
+    return;
+  }
+  const char *why = doc["data"]["reason"] | "";
+  int left = doc["data"]["attempts_left"] | 0;
+  if (code == 403 && !strcmp(why, "pin_wrong") && left > 0) {
+    char b[24];
+    snprintf(b, sizeof(b), "Con %d lan thu", left);
+    Serial.printf("[PIN] Sai, %s\n", b);
+    drawScreen("SAI PIN", b);
+    delay(1200);
+    showState();
+    return;
+  }
+  sessionId = "";                           // phien da dong o backend
+  fail(denyText(why));
+}
+
+// Cam bien cua: chong rung 50 ms, doi trang thai thi bao backend ngay (heartbeat).
+void doorPoll() {
+  static int candidate = -1;
+  static unsigned long since = 0;
+  int v = digitalRead(PIN_DOOR) == DOOR_OPEN_LEVEL ? 1 : 0;
+  if (v != candidate) {
+    candidate = v;
+    since = millis();
+    return;
+  }
+  if (v != doorState && millis() - since >= 50) {
+    doorState = v;
+    Serial.printf("[DOOR] Canh cua %s\n", v ? "MO" : "DONG");
+    lastHeartbeat = 0;
+  }
 }
 
 // Hoi backend ket qua phien quet mat; cap nhat goi y len OLED.
@@ -297,6 +380,7 @@ void sendHeartbeat() {
   req["uptime_s"] = millis() / 1000;
   req["ip"] = WiFi.localIP().toString();
   req["tries"] = tries;
+  if (doorState >= 0) req["door"] = doorState;
   String body, resp;
   serializeJson(req, body);
   if (httpCall(true, "/api/v1/device/heartbeat", body, resp, 1500) != 200) return;
@@ -333,7 +417,7 @@ bool pressed(uint8_t pin) { return digitalRead(pin) == LOW; }
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_RELAY, OUTPUT);
-  pinMode(PIN_PIR, INPUT);
+  pinMode(PIN_DOOR, INPUT_PULLUP);
   pinMode(PIN_EXIT, INPUT_PULLUP);
   Wire.begin(PIN_SDA, PIN_SCL);
   if (!oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)) Serial.println("OLED khong tim thay");
@@ -343,6 +427,7 @@ void setup() {
 }
 
 void loop() {
+  doorPoll();                       // ca khi dang khoa tam: cay cua luc nao cung phai bao
   unsigned long now = millis();
 
   if (now - lastHeartbeat >= HEARTBEAT_MS) {
@@ -363,14 +448,7 @@ void loop() {
     return;
   }
 
-  if (state == WAIT_CARD || state == WAIT_FACE) {
-    static bool lastPir = false;
-    bool pir = digitalRead(PIN_PIR);
-    if (pir != lastPir) {
-      lastPir = pir;
-      Serial.println(pir ? "[PIR] Phat hien nguoi" : "[PIR] Het nguoi");
-    }
-
+  if (state == WAIT_CARD || state == WAIT_FACE || state == WAIT_PIN) {
     if (pressed(PIN_EXIT)) {
       Serial.println("[EXIT] Nut mo cua trong");
       String out;
@@ -394,6 +472,31 @@ void loop() {
       cardInput += k;
     }
     showState();
+  } else if (state == WAIT_PIN) {
+    if (now - stateSince >= PIN_TIMEOUT_MS) {
+      Serial.println("[PIN] Het thoi gian nhap PIN");
+      drawScreen("HET GIO", "Chua nhap PIN");
+      delay(1200);
+      setState(WAIT_CARD);
+      return;
+    }
+    char k = keypad.getKey();
+    if (k >= '0' && k <= '9') {
+      if (pinInput.length() < PIN_MAX_LEN) pinInput += k;
+      showState();
+    } else if (k == '*') {
+      pinInput = "";
+      showState();
+    } else if (k == '#') {
+      if (pinInput.length() >= 4) submitPin();
+      else drawScreen("NHAP PIN", "Can 4-8 chu so", "");
+      return;
+    }
+    static unsigned long lastPinDraw = 0;
+    if (now - lastPinDraw >= 1000) {        // dem nguoc tren OLED
+      lastPinDraw = now;
+      showState();
+    }
   } else if (state == WAIT_FACE) {
     if (now - stateSince >= FACE_TIMEOUT_MS) {
       Serial.println("[AUTH] Het thoi gian quet mat");

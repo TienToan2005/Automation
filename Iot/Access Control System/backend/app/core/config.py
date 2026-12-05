@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     pin_window_s: int = 600
     pin_required: bool = False                    # true: người chưa đặt PIN không vào được; false: bỏ qua bước PIN
     door_forced_grace_s: int = 5                  # cửa mở trong chừng này giây sau khi relay khóa lại vẫn coi là hợp lệ
-    door_open_alert_s: int = 30                   # cửa mở lâu hơn thì cảnh báo "cửa mở quá lâu"
+    door_forced_cooldown_s: int = 60              # cửa rung / mở đóng liên tục: tối đa 1 cảnh báo cạy cửa mỗi chừng này giây
+    door_open_alert_s: int = 30                  # cửa mở lâu hơn thì cảnh báo "cửa mở quá lâu"
     tz_offset_hours: int = 7                      # múi giờ dùng cho lịch ra vào (Việt Nam UTC+7)
     cookie_secure: bool = False                   # true khi web chỉ truy cập qua HTTPS (tunnel / proxy): cookie đăng nhập chỉ gửi qua HTTPS
 

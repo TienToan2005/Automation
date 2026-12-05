@@ -11,7 +11,8 @@ async function request(path, options = {}) {
   if (res.status === 401 && !path.includes("/auth/login")) { location.href = "/login"; throw new Error("401"); }
   if (!res.ok) {
     let msg = (data && data.detail) || res.statusText;
-    if (typeof msg === "object") msg = msg.message || JSON.stringify(msg);
+    if (Array.isArray(msg)) msg = "Dữ liệu không hợp lệ: " + msg.map(e => (e.loc || []).slice(-1)[0]).join(", ");   // lỗi 422 của FastAPI
+    else if (typeof msg === "object") msg = msg.message || JSON.stringify(msg);
     const err = new Error(msg);
     err.data = data;
     throw err;

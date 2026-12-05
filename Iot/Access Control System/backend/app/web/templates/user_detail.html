@@ -16,7 +16,7 @@
   <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
   <div class="row">
     <span>Mã PIN: <b id="pinState"></b></span>
-    <label>PIN mới (4-8 chữ số)<input id="newPin" type="password" inputmode="numeric" pattern="\d{4,8}" autocomplete="off"></label>
+    <label>PIN mới (4-8 chữ số)<input id="newPin" name="lab-pin" type="password" inputmode="numeric" pattern="\d{4,8}" maxlength="8" placeholder="vd 2468" autocomplete="new-password"></label>
     <button id="pinBtn" type="button">Đặt PIN</button>
     <button id="pinDel" type="button" class="danger">Xóa PIN</button>
   </div>
@@ -119,8 +119,9 @@ document.getElementById("saveBtn").onclick = act(() => {
   return api(`/api/v1/users/${UID}`, { method: "PUT", body });
 }, "Đã lưu");
 document.getElementById("pinBtn").onclick = act(() => {
-  const pin = document.getElementById("newPin").value;
+  const pin = document.getElementById("newPin").value.trim();
   document.getElementById("newPin").value = "";
+  if (!/^\d{4,8}$/.test(pin)) return Promise.reject(new Error("Mã PIN phải gồm 4-8 chữ số (0-9), bấm được trên bàn phím của cửa"));
   return api(`/api/v1/users/${UID}/pin`, { method: "POST", body: { pin } });
 }, "Đã đặt mã PIN");
 document.getElementById("pinDel").onclick = act(() => confirm("Xóa mã PIN? Người này sẽ bỏ qua bước PIN.")

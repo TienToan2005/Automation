@@ -163,6 +163,19 @@ def test_door_opened_while_locked_is_a_forced_entry(client, clock):
         assert db.query(AccessLog).filter(AccessLog.reason == "door_opened").count() == 1
 
 
+def test_flapping_door_raises_one_forced_alert_per_cooldown(client, clock):
+    beat(client, door=0)
+    for _ in range(5):                                    # cánh cửa bìa rung: mở / đóng liên tục khi bấm phím
+        clock.t += 3
+        beat(client, door=1)
+        clock.t += 1
+        beat(client, door=0)
+    assert len(alerts("door_forced")) == 1
+    clock.t += settings.door_forced_cooldown_s
+    beat(client, door=1)
+    assert len(alerts("door_forced")) == 2
+
+
 def test_door_opened_after_unlock_is_normal(client, clock):
     beat(client, door=0)
     clock.t += 1

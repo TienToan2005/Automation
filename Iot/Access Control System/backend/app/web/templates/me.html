@@ -13,7 +13,7 @@
   </form>
   <form id="pinForm" class="row" style="margin-top:12px">
     <label>Mật khẩu hiện tại<input name="password" type="password" required autocomplete="current-password"></label>
-    <label>Mã PIN mới (4-8 chữ số)<input name="pin" type="password" inputmode="numeric" pattern="\d{4,8}" required autocomplete="off"></label>
+    <label>Mã PIN mới (4-8 chữ số)<input name="pin" type="password" inputmode="numeric" pattern="\d{4,8}" maxlength="8" required autocomplete="new-password"></label>
     <button type="submit">Đặt mã PIN</button>
     <span class="muted" id="pinState"></span>
   </form>
