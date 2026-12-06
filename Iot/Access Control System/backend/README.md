@@ -249,7 +249,7 @@ Sự kiện quan trọng được đẩy tới admin **ngay khi xảy ra**, khô
 
 Đặt vào `.env` (mẫu trong `.env.example`) rồi khởi động lại backend. Trên trang **Tổng quan** có thẻ "Thông báo tức thời" hiện kênh nào đang bật và nút **Gửi thông báo thử**: gửi tới mọi kênh đã cấu hình và báo rõ kênh nào lỗi (sai token, chat id, mật khẩu SMTP...).
 
-**Quy tắc đẩy ra Telegram / Email** (chuông web luôn nhận đủ): chỉ từ mức `LAB_NOTIFY_MIN_LEVEL` (mặc định `medium`, đặt `info` để nhận cả tin thông tin); cùng một loại sự kiện (và cùng sinh viên) chỉ đẩy một lần trong `LAB_NOTIFY_COOLDOWN_S` giây (mặc định 30) để không bị spam; gửi ở luồng nền nên không làm chậm request; kênh lỗi (mất mạng, sai token) chỉ ghi log, không ảnh hưởng quẹt thẻ hay mở cửa. Token và mật khẩu bị che khỏi log và phản hồi lỗi. Đặt `LAB_PUBLIC_BASE_URL` (vd `http://192.168.1.10:8080`) để tin nhắn kèm link tới trang web.
+**Quy tắc đẩy ra Telegram / Email** (chuông web luôn nhận đủ): chỉ từ mức `LAB_NOTIFY_MIN_LEVEL` (mặc định `high`: chỉ cạy cửa, thẻ thu hồi, giả mạo khuôn mặt; đặt `medium` để nhận thêm dò PIN, ngoài lịch, cửa mở lâu, mất kết nối); cùng một loại sự kiện (và cùng sinh viên) chỉ đẩy một lần trong `LAB_NOTIFY_COOLDOWN_S` giây (mặc định 30) để không bị spam; gửi ở luồng nền nên không làm chậm request; kênh lỗi (mất mạng, sai token) chỉ ghi log, không ảnh hưởng quẹt thẻ hay mở cửa. Token và mật khẩu bị che khỏi log và phản hồi lỗi. Đặt `LAB_PUBLIC_BASE_URL` (vd `http://192.168.1.10:8080`) để tin nhắn kèm link tới trang web.
 
 Mã nguồn: `services/notifier.py` (toàn bộ câu chữ và quy tắc), `api/v1/notifications.py`, `web/static/notify.js`.
 
@@ -402,7 +402,7 @@ Trang web: `/login`, `/dashboard`, `/users`, `/users/{id}`, `/alerts`, `/reports
 | `LAB_ADMIN_ID` / `LAB_ADMIN_PASSWORD` | `admin` / `admin123` | Tài khoản admin tạo lần chạy đầu |
 | `LAB_DATABASE_URL` | SQLite `data/lab.db` | Chuỗi kết nối SQLAlchemy |
 | `LAB_UTC_OFFSET_HOURS` | `7` | Múi giờ của báo cáo, bộ lọc ngày và tin nhắn |
-| `LAB_NOTIFY_MIN_LEVEL` | `medium` | Mức tối thiểu để đẩy ra Telegram / Email (`info`, `medium`, `high`) |
+| `LAB_NOTIFY_MIN_LEVEL` | `high` | Mức tối thiểu để đẩy ra Telegram / Email (`info`, `medium`, `high`) |
 | `LAB_NOTIFY_COOLDOWN_S` | `30` | Cùng loại sự kiện chỉ đẩy ra ngoài một lần trong khoảng này |
 | `LAB_PUBLIC_BASE_URL` | trống | Địa chỉ web để tin nhắn kèm link (vd `http://192.168.1.10:8080`) |
 | `LAB_TELEGRAM_BOT_TOKEN`, `LAB_TELEGRAM_CHAT_ID` | trống | Bật kênh Telegram khi đủ cả hai |

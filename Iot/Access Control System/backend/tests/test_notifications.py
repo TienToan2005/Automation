@@ -144,7 +144,8 @@ def test_high_alert_is_pushed_to_telegram_with_photo(admin, student, telegram):
     assert call["files"]["photo"][1] == b"jpegdata"
 
 
-def test_telegram_text_message_without_snapshot_and_local_time(admin, telegram):
+def test_telegram_text_message_without_snapshot_and_local_time(admin, telegram, monkeypatch):
+    monkeypatch.setattr(settings, "notify_min_level", "medium")   # mặc định là high; test này kiểm tra tin mức medium
     heartbeat(admin)
     registry._devices["door-esp32-01"].last_seen -= 99
     notifier.check_devices(registry)                             # mất kết nối = mức medium: được đẩy
@@ -155,6 +156,7 @@ def test_telegram_text_message_without_snapshot_and_local_time(admin, telegram):
 
 
 def test_min_level_filter_and_cooldown(admin, student, telegram, monkeypatch):
+    monkeypatch.setattr(settings, "notify_min_level", "medium")
     monkeypatch.setattr(settings, "mismatch_lock_threshold", 100)     # test này bắn nhiều face_mismatch liên tiếp, không phải test khóa thẻ
     heartbeat(admin)                                             # "online" là mức info: chỉ lên chuông web
     notifier.flush()
@@ -204,7 +206,7 @@ def test_test_endpoint_reaches_every_configured_channel_regardless_of_level(admi
 def test_test_endpoint_without_channels_only_hits_web(admin):
     assert admin.post("/api/v1/notifications/test").json() == {"web": True, "external": {}}
     assert admin.get("/api/v1/system/status").json()["notify"] == {
-        "web": True, "telegram": False, "email": False, "min_level": "medium", "cooldown_s": 30}
+        "web": True, "telegram": False, "email": False, "min_level": "high", "cooldown_s": 30}
 
 
 class FakeSMTP:
@@ -263,3 +265,4 @@ def test_email_ssl_port_and_incomplete_config(admin, monkeypatch):
 def test_snapshot_name_cannot_escape_snapshot_dir(telegram):
     n = notifier.publish("alert", "high", "t", "m", snapshot="../../app/main.py")
     assert notifier_module._snapshot_path(n) is None or notifier_module._snapshot_path(n).parent == SNAPSHOT_DIR
+

@@ -212,6 +212,7 @@ def test_door_held_open_alerts_once(client, clock):
     assert len(alerts("door_held_open")) == 1
     beat(client, door=0)
     with SessionLocal() as db:
+        assert db.query(AccessLog).filter(AccessLog.reason == "door_held_open").count() == 1     # nhật ký ghi đủ, không chỉ cảnh báo
         assert db.query(AccessLog).filter(AccessLog.reason == "door_closed").count() == 1
 
 

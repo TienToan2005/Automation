@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     utc_offset_hours: int = 7
 
     # Thông báo tức thời (xem services/notifier.py). Kênh nào đủ cấu hình thì tự bật.
-    notify_min_level: str = "medium"              # info | medium | high: mức tối thiểu để đẩy ra Telegram / Email
+    notify_min_level: str = "high"                # info | medium | high: mức tối thiểu để đẩy ra Telegram / Email (mặc định: chỉ việc nguy hiểm; chuông web + nhật ký luôn đủ)
     notify_cooldown_s: int = 30                   # cùng một loại sự kiện chỉ đẩy ra ngoài một lần trong khoảng này
     public_base_url: str = ""                     # vd http://192.168.1.10:8080, để tin nhắn kèm link tới trang web
     telegram_bot_token: str = ""

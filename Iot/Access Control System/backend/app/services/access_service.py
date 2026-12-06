@@ -431,9 +431,10 @@ def log_door_sensor(db: Session, device_id: str, kind: str, forced: bool = False
         return
     level, template = DOOR_ALERT[kind]
     text = template.format(dev=device_id, s=settings.door_open_alert_s)
+    db.add(AccessLog(event=LogEvent.DOOR_EVENT, result=AccessResult.DENIED, reason=kind, device=device_id, note=text))   # nhật ký ghi đủ
     db.add(Alert(level=level, reason=kind, message=text))
     db.commit()
-    notifier.alert(level, kind, text, student_id=None)
+    notifier.alert(level, kind, text, student_id=None)   # Telegram / Email chỉ nhận mức >= notify_min_level (mặc định high)
 
 
 # ------------------------------ Điều khiển từ xa ------------------------------
