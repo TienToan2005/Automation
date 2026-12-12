@@ -37,9 +37,9 @@ unsigned long lastCardAt = 0;
 unsigned long lastSecurityFailAt = 0;
 #endif
 
-enum State { WAIT_CARD, WAIT_FACE, UNLOCKED, LOCKOUT, WAIT_PIN };
+enum State { WAIT_CARD, WAIT_FACE, UNLOCKED, LOCKOUT, WAIT_PIN, WAIT_APPROVAL };
 State state = WAIT_CARD;
-const char *STATE_NAMES[] = {"WAIT_CARD", "WAIT_FACE", "UNLOCKED", "LOCKOUT", "WAIT_PIN"};
+const char *STATE_NAMES[] = {"WAIT_CARD", "WAIT_FACE", "UNLOCKED", "LOCKOUT", "WAIT_PIN", "WAIT_APPROVAL"};
 String pinInput = "";         // ma PIN dang go (KHONG bao gio in ra log)
 int doorState = -1;           // cam bien cua: 1 mo, 0 dong, -1 chua doc / khong co cam bien
 uint8_t tries = 0;
@@ -94,6 +94,8 @@ const char *denyText(const char *reason) {
   if (!strcmp(reason, "card_disabled")) return "The bi vo hieu";
   if (!strcmp(reason, "card_expired")) return "The het han";
   if (!strcmp(reason, "outside_schedule")) return "Ngoai gio cho phep";
+  if (!strcmp(reason, "approval_rejected")) return "Admin khong duyet";
+  if (!strcmp(reason, "approval_timeout")) return "Het gio cho duyet";
   if (!strcmp(reason, "pin_wrong")) return "Sai ma PIN";
   if (!strcmp(reason, "pin_not_set")) return "Chua dat ma PIN";
   if (!strcmp(reason, "card_locked")) return "The tam khoa";
@@ -268,6 +270,11 @@ void showState() {
     }
 #endif
     drawScreen("QUET THE", "Dua the vao dau doc", buf);
+  } else if (state == WAIT_APPROVAL) {
+    unsigned long elapsed = (millis() - stateSince) / 1000;
+    char l3[24];
+    snprintf(l3, sizeof(l3), "%.10s %lus", studentName.c_str(), elapsed >= APPROVAL_WINDOW_S ? 0 : APPROVAL_WINDOW_S - elapsed);
+    drawScreen("CHO DUYET", "Ngoai lich: cho admin", l3);
   } else if (state == WAIT_PIN) {
     char stars[PIN_MAX_LEN + 8];
     snprintf(stars, sizeof(stars), "PIN: %.*s_", (int)pinInput.length(), "********");
@@ -321,8 +328,8 @@ void cancelSession() {
 }
 
 void setState(State s) {
-  bool inSession = state == WAIT_FACE || state == WAIT_PIN;
-  if (inSession && s != WAIT_FACE && s != WAIT_PIN) cancelSession();   // roi phien (PIN / quet mat) khi chua co ket luan
+  bool inSession = state == WAIT_FACE || state == WAIT_PIN || state == WAIT_APPROVAL;
+  if (inSession && s != WAIT_FACE && s != WAIT_PIN && s != WAIT_APPROVAL) cancelSession();   // roi phien (PIN / quet mat) khi chua co ket luan
   if (s != WAIT_PIN) pinInput = "";
   bool relayChanged = (state == UNLOCKED) != (s == UNLOCKED);
   state = s;
@@ -340,7 +347,7 @@ void setState(State s) {
     challengeType = "";
     challengeText = "";
     showState();
-    Serial.println(s == WAIT_CARD ? "[LOCK] Cho quet the" : s == WAIT_PIN ? "[LOCK] Cho nhap PIN" : "[LOCK] Cho quet mat");
+    Serial.println(s == WAIT_CARD ? "[LOCK] Cho quet the" : s == WAIT_PIN ? "[LOCK] Cho nhap PIN" : s == WAIT_APPROVAL ? "[LOCK] Cho admin duyet (ngoai lich)" : "[LOCK] Cho quet mat");
   }
 }
 
@@ -411,6 +418,10 @@ void submitCard(String uid) {
     lastPoll = millis();
     const char *action = doc["action"] | "scan_face";
     Serial.printf("[CARD] Hop le: %s, phien %s, buoc tiep: %s\n", studentName.c_str(), sessionId.c_str(), action);
+    if (!strcmp(action, "await_approval")) {   // ngoai lich: backend gui yeu cau duyet len Web / Telegram, cho toi da APPROVAL_WINDOW_S giay
+      setState(WAIT_APPROVAL);
+      return;
+    }
     if (!strcmp(action, "enter_pin")) {
 #if USE_KEYPAD
       if (kpAddr) {
@@ -505,6 +516,34 @@ void pollSession() {
     challengeText = String((const char *)(doc["challenge_text"] | ""));
     showState();
   }
+}
+
+// Cho admin duyet quet the ngoai lich: hoi backend moi APPROVAL_POLL_MS. Duoc duyet -> PIN (neu co) roi quet mat; bi tu choi / het han thi ket thuc.
+void pollApproval() {
+  String resp;
+  int code = httpCall(false, "/api/v1/access/session/" + sessionId, "", resp, 1500);
+  if (code != 200) return;                // loi tam thoi: thu lai o lan sau, APPROVAL_TIMEOUT_MS se chan
+  JsonDocument doc;
+  if (deserializeJson(doc, resp)) return;
+  if (!strcmp(doc["status"] | "", "pending")) {
+    if (!strcmp(doc["approval"] | "", "pending")) return;     // van dang cho (man hinh dem nguoc duoc ve lai o vong lap)
+    Serial.println("[APPROVAL] Admin da duyet");
+    if (!strcmp(doc["hint"] | "", "enter_pin")) {
+#if USE_KEYPAD
+      if (kpAddr) {
+        setState(WAIT_PIN);
+        return;
+      }
+#endif
+      cancelSession();
+      fail("Loi ban phim PIN");
+      return;
+    }
+    lastPoll = millis();
+    setState(WAIT_FACE);
+    return;
+  }
+  pollSession();                          // bi tu choi / het han / huy: xu ly nhu moi ket thuc phien khac
 }
 
 // Gui trang thai len backend va thuc hien lenh nhan ve tu web. Tra ve ma HTTP.
@@ -927,7 +966,7 @@ void loop() {
     return;
   }
 
-  if (state == WAIT_CARD || state == WAIT_FACE || state == WAIT_PIN) {
+  if (state == WAIT_CARD || state == WAIT_FACE || state == WAIT_PIN || state == WAIT_APPROVAL) {
 #if USE_PIR
     bool pir = digitalRead(PIN_PIR);
     if (pir != pirLast) {
@@ -1020,6 +1059,23 @@ void loop() {
     static unsigned long lastPinDraw = 0;
     if (now - lastPinDraw >= 1000) {        // dem nguoc tren OLED
       lastPinDraw = now;
+      showState();
+    }
+  } else if (state == WAIT_APPROVAL) {
+    if (now - stateSince >= APPROVAL_TIMEOUT_MS) {
+      Serial.println("[APPROVAL] Het gio cho duyet");
+      drawScreen("HET GIO", "Chua duoc duyet");
+      delay(1500);
+      setState(WAIT_CARD);
+      return;
+    }
+    if (now - lastPoll >= APPROVAL_POLL_MS) {
+      lastPoll = now;
+      pollApproval();
+    }
+    static unsigned long lastApprovalDraw = 0;
+    if (state == WAIT_APPROVAL && now - lastApprovalDraw >= 1000) {   // dem nguoc tren OLED
+      lastApprovalDraw = now;
       showState();
     }
   } else if (state == WAIT_FACE) {

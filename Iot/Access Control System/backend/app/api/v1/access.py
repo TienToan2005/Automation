@@ -10,7 +10,7 @@ from ...core.clock import local_day_start_utc, utcnow
 from ...core.config import SNAPSHOT_DIR
 from ...core.database import get_db
 from ...models import AccessLog, Alert, User
-from ...schemas.access import (AccessLogPage, AlertOut, CardScan, ExitEvent, PinEntry, ResolveBody, SessionStatus, VerifyEvent)
+from ...schemas.access import (AccessLogPage, AlertOut, ApprovalOut, ApproveBody, GrantOut, CardScan, ExitEvent, PinEntry, ResolveBody, SessionStatus, VerifyEvent)
 from ...services import access_service as svc
 from ..deps import current_user, require_admin, require_device, require_service
 
@@ -50,6 +50,38 @@ def cancel_session(session_id: str, db: Session = Depends(get_db)):
 @router.post("/access/exit", dependencies=[Depends(require_device)])
 def exit_button(body: ExitEvent, db: Session = Depends(get_db)):
     svc.log_exit_button(db, body.device_id)
+    return {"status": "ok"}
+
+
+# ------------------------------ Duyệt quẹt thẻ ngoài lịch (admin) ------------------------------
+@router.get("/access/approvals", response_model=list[ApprovalOut])
+def pending_approvals(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return svc.list_approvals(db)
+
+
+@router.post("/access/approvals/{session_id}/{decision}")
+def decide_approval(session_id: str, decision: str, body: ApproveBody | None = None, admin: User = Depends(require_admin),
+                    db: Session = Depends(get_db)):
+    """approve (kèm body {scope: once|hours|day, hours}) hoặc reject."""
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, "Không có thao tác này")
+    body = body or ApproveBody()
+    code, content = svc.resolve_approval(db, session_id, decision == "approve", admin.student_id, body.scope, body.hours)
+    if code != 200:
+        raise HTTPException(code, content["message"])        # Web hiện đúng lý do (đã xử lý / hết hạn / thẻ bị thu hồi)
+    return content
+
+
+@router.get("/access/grants", response_model=list[GrantOut])
+def active_grants(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Những người đang được cho vào ngoài lịch (duyệt theo giờ / cả ngày) và còn hiệu lực."""
+    return svc.list_grants(db)
+
+
+@router.delete("/access/grants/{grant_id}")
+def revoke_grant(grant_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if not svc.revoke_grant(db, grant_id, admin):
+        raise HTTPException(404, "Không có quyền này")
     return {"status": "ok"}
 
 

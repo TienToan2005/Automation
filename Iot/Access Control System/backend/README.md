@@ -402,6 +402,7 @@ Trang web: `/login`, `/dashboard`, `/users`, `/users/{id}`, `/alerts`, `/reports
 | `LAB_ADMIN_ID` / `LAB_ADMIN_PASSWORD` | `admin` / `admin123` | Tài khoản admin tạo lần chạy đầu |
 | `LAB_DATABASE_URL` | SQLite `data/lab.db` | Chuỗi kết nối SQLAlchemy |
 | `LAB_UTC_OFFSET_HOURS` | `7` | Múi giờ của báo cáo, bộ lọc ngày và tin nhắn |
+| `LAB_APPROVAL_TIMEOUT_S` | `120` | Quẹt thẻ ngoài lịch: admin có ngần này giây để duyệt (Web hoặc nút Telegram), quá hạn thì yêu cầu tự hủy |
 | `LAB_NOTIFY_MIN_LEVEL` | `high` | Mức tối thiểu để đẩy ra Telegram / Email (`info`, `medium`, `high`) |
 | `LAB_NOTIFY_COOLDOWN_S` | `30` | Cùng loại sự kiện chỉ đẩy ra ngoài một lần trong khoảng này |
 | `LAB_PUBLIC_BASE_URL` | trống | Địa chỉ web để tin nhắn kèm link (vd `http://192.168.1.10:8080`) |

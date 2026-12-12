@@ -4,6 +4,17 @@
 <h1>Tổng quan</h1>
 <div class="grid" id="stats"></div>
 
+<div class="card" id="approvalBox" hidden>
+  <h2>Yêu cầu vào ngoài lịch: chờ duyệt</h2>
+  <p class="muted">Người dưới đây vừa quẹt thẻ ngoài lịch được phép. Duyệt thì họ đi tiếp (PIN, quét mặt); không duyệt kịp thì yêu cầu tự hủy. Chọn thời hạn: chỉ lần này, theo số giờ, hoặc cả ngày (trong thời hạn đó không bị hỏi duyệt lại). Cũng bấm được từ Telegram.</p>
+  <div id="approvals"></div>
+</div>
+
+<div class="card" id="grantBox" hidden>
+  <h2>Đang được cho vào ngoài lịch</h2>
+  <div id="grants"></div>
+</div>
+
 <div class="card">
   <h2>Thiết bị cửa</h2>
   <div id="devices"><p class="muted">Chưa có thiết bị nào kết nối. Hãy cấp nguồn cho ESP32 và kiểm tra WiFi.</p></div>
@@ -46,7 +57,7 @@
 {% endblock %}
 {% block script %}
 <script>
-const STATE_LABEL = { WAIT_CARD: "Chờ quẹt thẻ", WAIT_FACE: "Đang quét mặt", UNLOCKED: "Cửa đang MỞ", LOCKOUT: "Bị khóa tạm (sai nhiều lần)" };
+const STATE_LABEL = { WAIT_CARD: "Chờ quẹt thẻ", WAIT_PIN: "Đang nhập PIN", WAIT_APPROVAL: "Chờ admin duyệt (ngoài lịch)", WAIT_FACE: "Đang quét mặt", UNLOCKED: "Cửa đang MỞ", LOCKOUT: "Bị khóa tạm (sai nhiều lần)" };
 const LEVEL_VI = { info: "Thông tin", medium: "Trung bình", high: "Cao" };
 let defaultDevice = "";
 
@@ -89,7 +100,51 @@ async function loadDevices() {
       ${d.state === "LOCKOUT" && d.online ? `<button class="secondary small" onclick="resetLockout('${esc(d.device_id)}')">Gỡ khóa tạm</button>` : ""}
     </div>`).join("") : '<p class="muted">Chưa có thiết bị nào kết nối. Hãy cấp nguồn cho ESP32 và kiểm tra WiFi.</p>';
 }
-const load = () => Promise.allSettled([loadStatus(), loadLogs(), loadDevices()]);
+async function loadApprovals() {
+  const rows = await api("/api/v1/access/approvals");
+  document.getElementById("approvalBox").hidden = !rows.length;
+  const keep = {};               // làm mới mỗi 1,5 giây: giữ lựa chọn thời hạn admin đang chọn dở
+  document.querySelectorAll("[id^='scope-']").forEach(e => { keep[e.id] = e.value; });
+  document.getElementById("approvals").innerHTML = rows.map(r => `
+    <div class="row" style="justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)">
+      <div><b>${esc(r.full_name)}</b> (${esc(r.student_id)}) &middot; ${esc(r.device_id)}
+        <div class="muted">Còn <b>${r.seconds_left}</b> giây để duyệt</div></div>
+      <div class="row">
+        <select id="scope-${esc(r.session_id)}" aria-label="Thời hạn duyệt">
+          <option value="once">Chỉ lần này</option><option value="h1">1 giờ</option><option value="h2">2 giờ</option>
+          <option value="h4">4 giờ</option><option value="h8">8 giờ</option><option value="day">Cả ngày hôm nay</option>
+        </select>
+        <button class="ok" onclick="decide('${esc(r.session_id)}','approve')">Duyệt</button>
+        <button class="danger" onclick="decide('${esc(r.session_id)}','reject')">Từ chối</button>
+      </div>
+    </div>`).join("");
+  for (const [id, v] of Object.entries(keep)) { const e = document.getElementById(id); if (e) e.value = v; }
+}
+window.decide = async (id, what) => {
+  const v = (document.getElementById("scope-" + id) || {}).value || "once";
+  const body = v === "day" ? { scope: "day" } : v.startsWith("h") ? { scope: "hours", hours: +v.slice(1) } : { scope: "once" };
+  try {
+    const r = await api(`/api/v1/access/approvals/${id}/${what}`, { method: "POST", body });
+    toast(r.message);
+  } catch (e) { toast(e.message, true); }
+  loadApprovals(); load();
+};
+async function loadGrants() {
+  const rows = await api("/api/v1/access/grants");
+  document.getElementById("grantBox").hidden = !rows.length;
+  document.getElementById("grants").innerHTML = rows.map(g => `
+    <div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)">
+      <div><b>${esc(g.full_name)}</b> (${esc(g.student_id)})
+        <div class="muted">Còn ${g.minutes_left >= 60 ? Math.floor(g.minutes_left / 60) + " giờ " + (g.minutes_left % 60) + " phút" : g.minutes_left + " phút"} &middot; duyệt bởi ${esc(g.granted_by)}</div></div>
+      <button class="secondary small" onclick="revokeGrant(${g.id})">Thu hồi</button>
+    </div>`).join("");
+}
+window.revokeGrant = async id => {
+  if (!confirm("Thu hồi quyền vào ngoài lịch của người này?")) return;
+  try { await api(`/api/v1/access/grants/${id}`, { method: "DELETE" }); toast("Đã thu hồi"); } catch (e) { toast(e.message, true); }
+  loadGrants();
+};
+const load = () => Promise.allSettled([loadStatus(), loadLogs(), loadDevices(), loadApprovals(), loadGrants()]);
 window.resetLockout = async id => {
   try { await api(`/api/v1/devices/${id}/commands`, { method: "POST", body: { command: "reset_lockout" } }); toast("Đã gửi lệnh gỡ khóa tạm"); }
   catch (e) { toast(e.message, true); }
@@ -115,6 +170,6 @@ document.getElementById("notifyTest").onclick = async e => {
 };
 let refreshTimer = null;            // có thông báo mới (thiết bị nối/mất, khóa tạm, cảnh báo...) thì làm mới ngay, khỏi đợi 3 giây
 document.addEventListener("lab:notify", () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(load, 300); });
-load(); setInterval(load, 3000);
+load(); setInterval(load, 3000); setInterval(() => loadApprovals().catch(() => {}), 1500);   // yêu cầu chỉ sống 2 phút: hỏi dày hơn
 </script>
 {% endblock %}

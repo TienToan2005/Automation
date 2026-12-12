@@ -28,6 +28,8 @@ class AuthSession(Base):
     needs_pin: Mapped[bool] = mapped_column(Boolean, default=False)   # phiên phải qua bước PIN trước khi bật camera
     pin_ok: Mapped[bool] = mapped_column(Boolean, default=False)
     pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    approval: Mapped[str] = mapped_column(String(10), default="")            # "" = không cần duyệt | pending | approved | rejected
+    approved_by: Mapped[str] = mapped_column(String(64), default="")         # admin (Web) hoặc telegram:<tên> đã quyết định
     attempts: Mapped[int] = mapped_column(Integer, default=0)   # số lần THỬ SAI MẶT đã ghi trong phiên (phiên vẫn mở)
 
     @property

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..core.clock import utcnow
 from ..core.config import settings
-from ..models import AccessSchedule, User
+from ..models import AccessGrant, AccessSchedule, User
 
 now_utc = utcnow        # tách ra để test đặt được "bây giờ"
 
@@ -33,6 +33,8 @@ def matches(rule: AccessSchedule, utc: datetime) -> bool:
 def is_allowed(db: Session, user: User) -> bool:
     if user.is_admin:
         return True
+    if db.query(AccessGrant.id).filter(AccessGrant.student_id == user.student_id, AccessGrant.expires_at > now_utc()).first():
+        return True                          # admin đã duyệt cho vào ngoài lịch tới một thời điểm (duyệt theo giờ / cả ngày)
     rules = db.query(AccessSchedule).filter(AccessSchedule.user_id == user.id).all()
     rules = rules or db.query(AccessSchedule).filter(AccessSchedule.user_id.is_(None)).all()
     if not rules:

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     snapshot_retention_days: int = 30             # ảnh chụp người lạ / nghi giả mạo quá số ngày này thì xóa; 0 = giữ mãi
     notify_send_snapshot: bool = True             # false: Telegram / Email không gửi kèm ảnh khuôn mặt (dữ liệu cá nhân rời khỏi hệ thống)
     thingsboard_anonymize_student_id: bool = False   # true: ThingsBoard chỉ nhận mã băm ổn định thay vì mã sinh viên thật
+    approval_timeout_s: int = 120                 # quẹt thẻ ngoài lịch: admin có ngần này giây để duyệt (Web hoặc nút Telegram)
     pin_step_s: int = 30                          # thời gian nhập PIN sau khi quẹt thẻ
     pin_attempts_per_session: int = 3             # sai chừng này lần trong một phiên thì kết thúc phiên + cảnh báo dò mã
     pin_lock_threshold: int = 5                   # tổng số lần sai PIN của một thẻ trong cửa sổ thì khóa tạm thẻ

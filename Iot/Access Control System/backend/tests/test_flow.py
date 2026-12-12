@@ -90,7 +90,7 @@ def test_full_access_flow(admin, student, fake_ai):
     fake_ai["status"] = {"session_id": sid, "hint": "move_closer", "challenge": {"type": "blink", "text": "HAY CHOP MAT"}, "time_left": 9}
     st = admin.get(f"/api/v1/access/session/{sid}", headers=DEVICE).json()
     assert st == {"status": "pending", "reason": "", "hint": "move_closer", "challenge_type": "blink",
-                  "challenge_text": "HAY CHOP MAT", "time_left": 9}
+                  "challenge_text": "HAY CHOP MAT", "time_left": 9, "approval": ""}
 
     # AI báo granted
     r = verify(admin, sid)

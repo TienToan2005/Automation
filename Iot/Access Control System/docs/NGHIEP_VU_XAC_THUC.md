@@ -174,7 +174,10 @@ mặc định hằng). Đã chạy trên DB thật: giữ nguyên 2 thẻ, 3 ng�
 - **Lịch chung** (trang Người dùng) áp dụng cho sinh viên không có lịch riêng. **Lịch riêng** (trang chi tiết người dùng) thay thế lịch chung.
 - Không có lịch nào: vào được mọi lúc. Admin không bị giới hạn. Nút trong và mở cửa từ xa không bị ảnh hưởng.
 - Giờ bắt đầu lớn hơn giờ kết thúc là ca qua đêm, tính theo ngày bắt đầu ca. Đúng giờ kết thúc là hết quyền.
-- Quẹt thẻ ngoài lịch: từ chối với lý do `outside_schedule`, tạo một cảnh báo mức trung bình (web, Telegram) cho tới khi admin xử lý. **Không** tính vào bộ đếm khóa thẻ.
+- Quẹt thẻ ngoài lịch: **không từ chối ngay mà chờ admin duyệt** trong `LAB_APPROVAL_TIMEOUT_S` giây (mặc định 120 = 2 phút). Backend tạo phiên ở trạng thái chờ duyệt (chưa PIN, chưa bật camera), gửi yêu cầu tới chuông web và **Telegram kèm nút bấm** (✅ Lần này / ✅ 2 giờ / ✅ Cả ngày / ❌ Từ chối), mọi yêu cầu đều gửi (không xét mức tối thiểu hay chống lặp). Cũng duyệt được trên trang Tổng quan (chọn: chỉ lần này, 1/2/4/8 giờ, hoặc cả ngày hôm nay).
+  - Được duyệt: phiên đi tiếp như bình thường (PIN nếu có, rồi khuôn mặt); lúc cấp quyền không bị chặn lại vì ngoài lịch. Duyệt "theo giờ" hoặc "cả ngày" tạo một quyền (`access_grants`) tới thời điểm hết hạn (nửa đêm giờ địa phương với "cả ngày"): trong thời gian đó người này quẹt thẻ chỉ qua thẻ, PIN, khuôn mặt, không bị hỏi duyệt nữa. Admin thu hồi quyền ở trang Tổng quan. Quyền này **không** vượt qua thẻ bị thu hồi / khóa / tài khoản bị đình chỉ.
+  - Bị từ chối: lý do `approval_rejected`. Hết hạn mà chưa ai quyết định: `approval_timeout`. Cả hai **không** tính vào bộ đếm khóa thẻ. Duyệt muộn hoặc duyệt lần thứ hai trả 409.
+  - Chỉ admin đã đăng nhập, hoặc nút bấm trong đúng cuộc trò chuyện `LAB_TELEGRAM_CHAT_ID`, mới duyệt được. Vẫn tạo một cảnh báo `outside_schedule` (mức trung bình, chuông web) cho tới khi admin xử lý.
 - Quyền được kiểm tra lại khi AI báo kết quả: hết giờ trong lúc quét mặt thì không mở cửa.
 - API (chỉ admin): `GET /api/v1/schedules?user_id=`, `POST /api/v1/schedules`, `DELETE /api/v1/schedules/{id}`. Mọi thay đổi được ghi audit.
 

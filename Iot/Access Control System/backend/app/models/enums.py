@@ -50,6 +50,9 @@ class Reason:
     PIN_NOT_SET = "pin_not_set"              # bắt buộc PIN nhưng người dùng chưa đặt
     PIN_NOT_VERIFIED = "pin_not_verified"    # có kết quả khuôn mặt khi chưa qua bước PIN
     OUTSIDE_SCHEDULE = "outside_schedule"    # ACCESS_DENIED (ngoài lịch được phép ra vào)
+    APPROVAL_REJECTED = "approval_rejected"  # quẹt ngoài lịch, admin bấm từ chối
+    APPROVAL_TIMEOUT = "approval_timeout"    # quẹt ngoài lịch, hết hạn mà admin chưa duyệt
+    APPROVAL_GRANTED = "approval_granted"    # quẹt ngoài lịch, admin đã duyệt (không phải lý do từ chối: chỉ dùng cho nhật ký)
     # hệ thống
     AI_UNAVAILABLE = "ai_unavailable"        # SYSTEM_ERROR
     NOT_ENROLLED = "not_enrolled"
@@ -78,7 +81,7 @@ class Reason:
 NON_SECURITY_REASONS = frozenset({
     Reason.AI_UNAVAILABLE, Reason.NOT_ENROLLED, Reason.PAD_UNCERTAIN, Reason.FACE_NOT_DETECTED, Reason.FACE_QUALITY_LOW,
     Reason.FACE_INCONCLUSIVE, Reason.TIMEOUT, Reason.CANCELLED, Reason.SUPERSEDED, Reason.RATE_LIMITED,
-    Reason.OUTSIDE_SCHEDULE, Reason.PIN_NOT_SET, Reason.PIN_NOT_VERIFIED,        # đúng người, sai giờ: từ chối và cảnh báo nhưng không phải dò thẻ
+    Reason.OUTSIDE_SCHEDULE, Reason.APPROVAL_REJECTED, Reason.APPROVAL_TIMEOUT, Reason.PIN_NOT_SET, Reason.PIN_NOT_VERIFIED,        # đúng người, sai giờ: từ chối và cảnh báo nhưng không phải dò thẻ
 })
 
 

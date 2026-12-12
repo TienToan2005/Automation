@@ -7,6 +7,7 @@ Một sự kiện (cảnh báo an ninh, mở cửa từ xa, thiết bị mất k
 
 Hàng đợi của chuông nằm trong bộ nhớ (mất khi khởi động lại backend). Bằng chứng lâu dài vẫn là Alert / AccessLog trong DB.
 """
+import json
 import logging
 import queue
 import smtplib
@@ -53,6 +54,7 @@ class Notification:
     student_id: str | None = None
     snapshot: str | None = None
     link: str = ""     # đường dẫn trang web liên quan, vd /alerts
+    session_id: str | None = None   # chỉ approval_request: phiên đang chờ duyệt (gắn vào nút bấm Telegram)
 
 
 # ------------------------------ Cấu hình kênh ------------------------------
@@ -90,9 +92,25 @@ def _snapshot_path(n: Notification) -> Path | None:
     return path if path.is_file() else None
 
 
+def approval_buttons(session_id: str) -> str:
+    """Bàn phím dưới tin Telegram. callback_data = ap:<phiên>:<mã> (telegram_bot.py xử lý khi admin bấm):
+    y = chỉ lần này, h2 = 2 giờ, d = cả ngày, n = từ chối."""
+    def b(text, code):
+        return {"text": text, "callback_data": f"ap:{session_id}:{code}"}
+    return json.dumps({"inline_keyboard": [[b("✅ Lần này", "y"), b("✅ 2 giờ", "h2"), b("✅ Cả ngày", "d")],
+                                           [b("❌ Từ chối", "n")]]})
+
+
 def _send_telegram(n: Notification) -> None:
     base = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
     text, photo = format_text(n), _snapshot_path(n) if settings.notify_send_snapshot else None
+    if n.kind == "approval_request" and n.session_id:      # yêu cầu duyệt: tin chữ kèm nút bấm
+        r = requests.post(f"{base}/sendMessage", timeout=10,
+                          data={"chat_id": settings.telegram_chat_id, "text": text, "disable_web_page_preview": "true",
+                                "reply_markup": approval_buttons(n.session_id)})
+        if not r.ok:
+            raise RuntimeError(f"Telegram trả HTTP {r.status_code}")
+        return
     if photo:   # ảnh nghi phạm đi kèm cảnh báo (caption tối đa 1024 ký tự)
         r = requests.post(f"{base}/sendPhoto", timeout=10, data={"chat_id": settings.telegram_chat_id, "caption": text[:1024]},
                           files={"photo": (photo.name, photo.read_bytes(), "image/jpeg")})
@@ -177,12 +195,14 @@ class Notifier:
 
     # ---- phát hành ----
     def publish(self, kind: str, level: str, title: str, message: str, *, student_id: str | None = None,
-                snapshot: str | None = None, link: str = "", dedupe_key: str | None = None) -> Notification:
+                snapshot: str | None = None, link: str = "", dedupe_key: str | None = None, session_id: str | None = None,
+                force: bool = False) -> Notification:
+        """force: đẩy ra ngoài bất kể mức tối thiểu và chống lặp (chỉ dùng cho việc cần người quyết định ngay, vd duyệt ngoài lịch)."""
         with self._lock:
-            n = Notification(self._next_id, utcnow(), kind, level, title, message, student_id, snapshot, link)
+            n = Notification(self._next_id, utcnow(), kind, level, title, message, student_id, snapshot, link, session_id)
             self._next_id += 1
             self._items.append(n)
-            push = self._should_push(n, dedupe_key)
+            push = (force and (telegram_configured() or email_configured())) or self._should_push(n, dedupe_key)
         if push:
             self._ensure_worker()
             self._outbox.put(n)
@@ -236,6 +256,14 @@ class Notifier:
         who = f"{student_name} ({student_id})" if student_name and student_id else (student_id or "không xác định")
         return self.publish("alert", str(level), ALERT_TITLE.get(reason, "Cảnh báo an ninh"), f"{message}. Liên quan: {who}.",
                             student_id=student_id, snapshot=snapshot, link="/alerts", dedupe_key=f"alert:{reason}:{student_id or ''}")
+
+    def approval_request(self, session_id: str, student_id: str, student_name: str, device_id: str, timeout_s: int) -> Notification:
+        """Quẹt thẻ ngoài lịch: cần admin duyệt trong timeout_s giây. LUÔN đẩy Telegram (kèm nút bấm), mỗi yêu cầu một tin."""
+        window = f"{timeout_s // 60} phút" if timeout_s % 60 == 0 else f"{timeout_s} giây"
+        return self.publish("approval_request", "medium", "Yêu cầu vào ngoài lịch: chờ duyệt",
+                            f"{student_name} ({student_id}) quẹt thẻ ngoài lịch được phép tại {device_id}. "
+                            f"Bấm Duyệt hoặc Từ chối trong {window}, quá hạn yêu cầu tự hủy.",
+                            student_id=student_id, link="/dashboard", session_id=session_id, force=True)
 
     def remote_open(self, admin_name: str, device_id: str, reason: str) -> Notification:
         return self.publish("remote_open", "info", "Mở cửa từ xa", f"{admin_name} mở cửa {device_id}. Lý do: {reason}",

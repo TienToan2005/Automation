@@ -1,4 +1,5 @@
 # Import đủ các model để Base.metadata biết hết các bảng khi create_all()
+from .access_grant import AccessGrant
 from .access_log import AccessLog
 from .alert import Alert
 from .auth_session import AuthSession
@@ -8,5 +9,5 @@ from .enums import (AccessResult, AlertLevel, CardStatus, EffectiveCardStatus, L
 from .schedule import AccessSchedule
 from .user import User
 
-__all__ = ["AccessLog", "AccessSchedule", "Alert", "AuthSession", "Card", "User", "AccessResult", "AlertLevel", "CardStatus",
+__all__ = ["AccessGrant", "AccessLog", "AccessSchedule", "Alert", "AuthSession", "Card", "User", "AccessResult", "AlertLevel", "CardStatus",
            "EffectiveCardStatus", "LogEvent", "NON_SECURITY_REASONS", "Reason", "Role", "SessionState", "UserStatus"]

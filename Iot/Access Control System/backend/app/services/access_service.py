@@ -12,10 +12,10 @@ from fastapi import HTTPException
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from ..core.clock import utcnow
+from ..core.clock import local_day_start_utc, to_local, utcnow
 from ..core.config import SNAPSHOT_DIR, settings
 from ..core.security import verify_password
-from ..models import (AccessLog, AccessResult, Alert, AlertLevel, AuthSession, Card, LogEvent, Reason, SessionState, User)
+from ..models import (AccessGrant, AccessLog, AccessResult, Alert, AlertLevel, AuthSession, Card, LogEvent, Reason, SessionState, User)
 from ..schemas.access import CardScan, SessionStatus, VerifyEvent
 from ..schemas.device import DeviceCommand
 from . import ai_client
@@ -40,6 +40,8 @@ DENY_MESSAGE = {
     Reason.PIN_NOT_SET: "Chưa đặt mã PIN. Liên hệ quản trị viên.",
     Reason.PIN_NOT_VERIFIED: "Chưa xác thực mã PIN",
     Reason.OUTSIDE_SCHEDULE: "Ngoài lịch được phép ra vào",
+    Reason.APPROVAL_REJECTED: "Quản trị viên không cho vào ngoài lịch",
+    Reason.APPROVAL_TIMEOUT: "Hết giờ chờ duyệt",
     Reason.UNKNOWN_CARD: "Thẻ không hợp lệ.",
     Reason.CARD_REVOKED: "Thẻ đã bị thu hồi. Vui lòng liên hệ quản trị viên.",
     Reason.CARD_DISABLED: "Thẻ đang bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.",
@@ -80,7 +82,8 @@ def _settle_attempts(db: Session, s: AuthSession, now: datetime) -> bool:
 
 
 def _log_session_end(db: Session, s: AuthSession, result: str, reason: str, note: str = "") -> None:
-    db.add(AccessLog(event=LogEvent.FACE_VERIFY, student_id=s.student_id, result=result, reason=reason,
+    event = LogEvent.CARD_SCAN if reason in (Reason.APPROVAL_REJECTED, Reason.APPROVAL_TIMEOUT) else LogEvent.FACE_VERIFY
+    db.add(AccessLog(event=event, student_id=s.student_id, result=result, reason=reason,
                      session_id=s.session_id, device="system", note=note))
 
 
@@ -90,8 +93,11 @@ def _expire_if_due(db: Session, s: AuthSession, now: datetime) -> bool:
         return True
     if now <= s.expires_at:
         return False
-    if _close_session(db, s.session_id, SessionState.TIMEOUT, Reason.TIMEOUT, now):
-        _log_session_end(db, s, AccessResult.TIMEOUT, Reason.TIMEOUT, "hết hạn phiên (backend)")
+    waiting = s.approval == "pending"          # hết hạn khi đang chờ admin duyệt: nói rõ để thiết bị / nhật ký phân biệt
+    reason = Reason.APPROVAL_TIMEOUT if waiting else Reason.TIMEOUT
+    if _close_session(db, s.session_id, SessionState.TIMEOUT, reason, now):
+        _log_session_end(db, s, AccessResult.TIMEOUT, reason,
+                         "hết giờ chờ admin duyệt, không ai quyết định" if waiting else "hết hạn phiên (backend)")
         _settle_attempts(db, s, now)
     db.commit()
     db.refresh(s)
@@ -146,16 +152,6 @@ def handle_card_scan(db: Session, scan: CardScan) -> tuple[int, dict]:
         return deny(reason, user)
     if not user.is_active:
         return deny(Reason.ACCOUNT_SUSPENDED, user)
-    if not schedule_service.is_allowed(db, user):
-        message = f"{user.full_name} ({user.student_id}) quẹt thẻ ngoài lịch được phép tại {scan.device_id}"
-        new_alert = not db.query(Alert.id).filter(Alert.reason == Reason.OUTSIDE_SCHEDULE, Alert.student_id == user.student_id,
-                                                  Alert.resolved.is_(False)).first()
-        if new_alert:                      # một cảnh báo cho tới khi admin xử lý
-            db.add(Alert(level=AlertLevel.MEDIUM, reason=Reason.OUTSIDE_SCHEDULE, student_id=user.student_id, message=message))
-        result = deny(Reason.OUTSIDE_SCHEDULE, user)
-        if new_alert:
-            notifier.alert(AlertLevel.MEDIUM, Reason.OUTSIDE_SCHEDULE, message, student_id=user.student_id, student_name=user.full_name)
-        return result
     embedding = user.get_embedding()
     if embedding is None:
         return deny(Reason.NOT_ENROLLED, user)
@@ -166,6 +162,8 @@ def handle_card_scan(db: Session, scan: CardScan) -> tuple[int, dict]:
     session_id = uuid.uuid4().hex[:12]
     needs_pin = user.has_pin
     step_s = settings.pin_step_s if needs_pin else settings.face_timeout_s + settings.session_grace_s
+    if not schedule_service.is_allowed(db, user):          # ngoài lịch: KHÔNG từ chối ngay, chờ admin duyệt
+        return _await_approval(db, scan, card, user, session_id, needs_pin, uid, now)
     session = AuthSession(session_id=session_id, card_id=card.id, student_id=user.student_id, device_id=scan.device_id,
                           started_at=now, expires_at=now + timedelta(seconds=step_s), needs_pin=needs_pin)
     db.add(session)
@@ -178,6 +176,27 @@ def handle_card_scan(db: Session, scan: CardScan) -> tuple[int, dict]:
                               "pin_timeout_s": settings.pin_step_s, "message": "Thẻ hợp lệ. Vui lòng nhập mã PIN."}}
     db.commit()                            # phiên phải tồn tại trước khi AI có thể báo kết quả
     return _start_face(db, session, user, scan.device_id, f"uid={uid}")
+
+
+def _await_approval(db: Session, scan: CardScan, card: Card, user: User, session_id: str, needs_pin: bool, uid: str,
+                    now: datetime) -> tuple[int, dict]:
+    """Quẹt thẻ ngoài lịch: mở phiên ở trạng thái chờ duyệt (approval_timeout_s giây). CHƯA PIN, CHƯA bật camera."""
+    session = AuthSession(session_id=session_id, card_id=card.id, student_id=user.student_id, device_id=scan.device_id,
+                          started_at=now, expires_at=now + timedelta(seconds=settings.approval_timeout_s),
+                          needs_pin=needs_pin, approval="pending")
+    db.add(session)
+    message = f"{user.full_name} ({user.student_id}) quẹt thẻ ngoài lịch được phép tại {scan.device_id}, đang chờ admin duyệt"
+    if not db.query(Alert.id).filter(Alert.reason == Reason.OUTSIDE_SCHEDULE, Alert.student_id == user.student_id,
+                                     Alert.resolved.is_(False)).first():      # một cảnh báo cho tới khi admin xử lý
+        db.add(Alert(level=AlertLevel.MEDIUM, reason=Reason.OUTSIDE_SCHEDULE, student_id=user.student_id, message=message))
+    db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=user.student_id, result=AccessResult.PENDING, reason="await_approval",
+                     session_id=session_id, device=scan.device_id, note=f"uid={uid}, ngoài lịch, chờ admin duyệt"))
+    db.commit()
+    notifier.approval_request(session_id, user.student_id, user.full_name, scan.device_id, settings.approval_timeout_s)
+    return 202, {"status": "pending", "code": 202, "action": "await_approval",
+                 "data": {"session_id": session_id, "student_name": user.full_name,
+                          "approval_timeout_s": settings.approval_timeout_s,
+                          "message": "Ngoài lịch được phép. Đang chờ quản trị viên duyệt."}}
 
 
 def _start_face(db: Session, session: AuthSession, user: User, device_id: str, note: str) -> tuple[int, dict]:
@@ -206,7 +225,8 @@ def handle_pin(db: Session, session_id: str, pin: str) -> tuple[int, dict]:
     if session is None:
         raise HTTPException(404, "Không có phiên này")
     now = utcnow()
-    if _expire_if_due(db, session, now) or not session.needs_pin or session.pin_ok:
+    if (_expire_if_due(db, session, now) or not session.needs_pin or session.pin_ok
+            or session.approval == "pending"):            # chưa được duyệt thì chưa nhập PIN được
         return 409, _deny_body(session.reason or "session_closed", "Phiên không chờ nhập PIN.", 409)
     user = db.query(User).filter(User.student_id == session.student_id).first()
 
@@ -278,6 +298,8 @@ def handle_verify(db: Session, ev: VerifyEvent) -> tuple[int, dict]:
     if _expire_if_due(db, session, now) or not session.is_open:
         return _ok("Phiên đã kết thúc, kết quả này bị bỏ qua.")
 
+    if session.approval == "pending":                      # chưa được duyệt mà đã có kết quả khuôn mặt: bỏ qua, không bao giờ cấp quyền
+        return _ok("Phiên đang chờ admin duyệt, kết quả này bị bỏ qua.")
     if ev.result == "attempt":
         return _record_attempt(db, session, ev)
 
@@ -293,7 +315,7 @@ def handle_verify(db: Session, ev: VerifyEvent) -> tuple[int, dict]:
             recheck = Reason.ACCOUNT_SUSPENDED
         if recheck is None and session.needs_pin and not session.pin_ok:
             recheck = Reason.PIN_NOT_VERIFIED      # chưa qua bước PIN mà đã có kết quả khuôn mặt
-        if recheck is None and not schedule_service.is_allowed(db, user):
+        if recheck is None and session.approval != "approved" and not schedule_service.is_allowed(db, user):
             recheck = Reason.OUTSIDE_SCHEDULE      # hết giờ trong lúc đang quét mặt
         if recheck:
             result, reason, code = AccessResult.DENIED, recheck, 403     # thẻ / tài khoản vừa bị khóa trong lúc quét mặt
@@ -361,6 +383,103 @@ def _record_attempt(db: Session, session: AuthSession, ev: VerifyEvent) -> tuple
     return _ok("Đã ghi nhận lần thử, phiên vẫn mở.")
 
 
+# ------------------------------ Duyệt quẹt thẻ ngoài lịch ------------------------------
+def list_approvals(db: Session) -> list[dict]:
+    now = utcnow()
+    rows = (db.query(AuthSession, User).join(User, User.student_id == AuthSession.student_id)
+            .filter(AuthSession.state == SessionState.PENDING, AuthSession.approval == "pending", AuthSession.expires_at > now)
+            .order_by(AuthSession.started_at).all())
+    return [{"session_id": s.session_id, "student_id": s.student_id, "full_name": u.full_name, "device_id": s.device_id,
+             "started_at": s.started_at, "expires_at": s.expires_at,
+             "seconds_left": max(0, int((s.expires_at - now).total_seconds()))} for s, u in rows]
+
+
+def _grant_expiry(scope: str, hours: int) -> datetime | None:
+    """Duyệt theo giờ / cả ngày thì quyền kéo dài tới đâu (None = chỉ lần này). Dùng đồng hồ của lịch để cùng một "bây giờ"."""
+    now = schedule_service.now_utc()
+    if scope == "hours":
+        return now + timedelta(hours=hours)
+    if scope == "day":                                  # hết ngày địa phương (nửa đêm), không phải 24 giờ kể từ giờ duyệt
+        return local_day_start_utc(to_local(now).date() + timedelta(days=1))
+    return None
+
+
+def _scope_text(scope: str, hours: int) -> str:
+    return {"hours": f"trong {hours} giờ", "day": "cả ngày hôm nay"}.get(scope, "lần này")
+
+
+def list_grants(db: Session) -> list[dict]:
+    now = schedule_service.now_utc()
+    rows = (db.query(AccessGrant, User).join(User, User.student_id == AccessGrant.student_id)
+            .filter(AccessGrant.expires_at > now).order_by(AccessGrant.expires_at).all())
+    return [{"id": g.id, "student_id": g.student_id, "full_name": u.full_name, "expires_at": g.expires_at,
+             "minutes_left": max(0, int((g.expires_at - now).total_seconds() // 60)), "granted_by": g.granted_by} for g, u in rows]
+
+
+def revoke_grant(db: Session, grant_id: int, admin: User) -> bool:
+    grant = db.get(AccessGrant, grant_id)
+    if grant is None:
+        return False
+    db.add(AccessLog(event=LogEvent.ADMIN_ACTION, student_id=grant.student_id, result=AccessResult.DENIED, reason="grant_revoked",
+                     device="web", note=f"{admin.student_id} thu hồi quyền vào ngoài lịch"))
+    db.delete(grant)
+    db.commit()
+    return True
+
+
+def resolve_approval(db: Session, session_id: str, approve: bool, actor: str, scope: str = "once", hours: int = 2) -> tuple[int, dict]:
+    """Admin (Web hoặc Telegram) quyết định một yêu cầu ngoài lịch. Chỉ MỘT quyết định có hiệu lực: yêu cầu đã duyệt / từ chối /
+    hết hạn / bị thay bằng lần quẹt khác đều trả 409. Duyệt xong phiên đi tiếp như thường (PIN nếu có, rồi khuôn mặt)."""
+    session = db.query(AuthSession).filter(AuthSession.session_id == session_id).first()
+    if session is None:
+        return 404, {"status": "error", "message": "Không có yêu cầu này"}
+    now = utcnow()
+    if _expire_if_due(db, session, now) or session.approval != "pending":
+        return 409, {"status": "error", "message": "Yêu cầu đã được xử lý hoặc đã hết hạn"}
+    card = db.get(Card, session.card_id) if session.card_id else None
+    user = db.query(User).filter(User.student_id == session.student_id).first()
+    still_valid = card is not None and card_denial_reason(card, now) is None and user is not None and user.is_active
+    if approve and not still_valid:                 # thẻ / tài khoản bị thu hồi, khóa trong lúc chờ: không duyệt được nữa
+        reason = (card_denial_reason(card, now) if card else None) or Reason.ACCOUNT_SUSPENDED
+        if _close_session(db, session_id, SessionState.DENIED, reason, now):
+            _log_session_end(db, session, AccessResult.DENIED, reason, "thẻ / tài khoản không còn hiệu lực lúc duyệt")
+        db.commit()
+        return 409, {"status": "error", "message": "Thẻ hoặc tài khoản không còn hiệu lực, không duyệt được"}
+
+    decision = "approved" if approve else "rejected"
+    changed = db.execute(update(AuthSession).where(AuthSession.session_id == session_id, AuthSession.state == SessionState.PENDING,
+                                                   AuthSession.approval == "pending")
+                         .values(approval=decision, approved_by=actor[:64])).rowcount == 1
+    if not changed:                                 # thua cuộc đua với quyết định khác
+        db.rollback()
+        return 409, {"status": "error", "message": "Yêu cầu đã được xử lý hoặc đã hết hạn"}
+    who = user.full_name if user else session.student_id
+    if not approve:
+        if _close_session(db, session_id, SessionState.DENIED, Reason.APPROVAL_REJECTED, now):
+            db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=session.student_id, result=AccessResult.DENIED,
+                             reason=Reason.APPROVAL_REJECTED, session_id=session_id, device=session.device_id,
+                             note=f"{actor} từ chối cho vào ngoài lịch"))
+        db.commit()
+        return 200, {"status": "ok", "approval": "rejected", "message": f"Đã từ chối {who}"}
+
+    until = _grant_expiry(scope, hours)
+    if until is not None:                           # duyệt theo giờ / cả ngày: những lần quẹt sau trong thời hạn không phải duyệt nữa
+        db.add(AccessGrant(student_id=session.student_id, expires_at=until, granted_by=actor[:64], session_id=session_id))
+    db.add(AccessLog(event=LogEvent.CARD_SCAN, student_id=session.student_id, result=AccessResult.PENDING,
+                     reason=Reason.APPROVAL_GRANTED, session_id=session_id, device=session.device_id,
+                     note=f"{actor} duyệt cho vào ngoài lịch {_scope_text(scope, hours)}"))
+    if session.needs_pin:                           # tiếp tục: nhập PIN, rồi quét mặt
+        session.expires_at = now + timedelta(seconds=settings.pin_step_s)
+        db.commit()
+        return 200, {"status": "ok", "approval": "approved", "next": "enter_pin",
+                     "message": f"Đã duyệt {who} {_scope_text(scope, hours)}"}
+    session.expires_at = now + timedelta(seconds=settings.face_timeout_s + settings.session_grace_s)
+    db.commit()
+    code, body = _start_face(db, session, user, session.device_id, f"{actor} duyệt ngoài lịch")
+    return 200, {"status": "ok", "approval": "approved", "next": body.get("action", "none"),
+                 "message": f"Đã duyệt {who} {_scope_text(scope, hours)}"}
+
+
 # ------------------------------ ESP32 hỏi kết quả phiên ------------------------------
 def get_session_status(db: Session, session_id: str) -> SessionStatus:
     session = db.query(AuthSession).filter(AuthSession.session_id == session_id).first()
@@ -369,16 +488,19 @@ def get_session_status(db: Session, session_id: str) -> SessionStatus:
     _expire_if_due(db, session, utcnow())
     if session.state != SessionState.PENDING:
         status = "denied" if session.state == SessionState.ERROR else session.state
-        return SessionStatus(status=status, reason=session.reason)
+        return SessionStatus(status=status, reason=session.reason, approval=session.approval)
+    if session.approval == "pending":
+        left = max(0, int((session.expires_at - utcnow()).total_seconds()))
+        return SessionStatus(status="pending", hint="await_approval", approval="pending", time_left=left)
     if session.needs_pin and not session.pin_ok:
-        return SessionStatus(status="pending", hint="enter_pin")
+        return SessionStatus(status="pending", hint="enter_pin", approval=session.approval)
 
     ai = ai_client.status()
     if ai and ai.get("session_id") == session_id:
         challenge = ai.get("challenge") or {}
         return SessionStatus(status="pending", hint=ai.get("hint", ""), challenge_type=challenge.get("type", ""),
-                             challenge_text=challenge.get("text", ""), time_left=ai.get("time_left", 0))
-    return SessionStatus(status="pending")
+                             challenge_text=challenge.get("text", ""), time_left=ai.get("time_left", 0), approval=session.approval)
+    return SessionStatus(status="pending", approval=session.approval)
 
 
 def cancel_session(db: Session, session_id: str) -> None:

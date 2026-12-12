@@ -139,6 +139,9 @@
 #define LOCKOUT_MS 15000              // khóa cửa ngắn chống thử liên tục. Khóa THẺ (5/15/30 phút) do backend quản lý, bền vững khi khởi động lại
 #define PIN_TIMEOUT_MS 30000          // thời gian nhập mã PIN (khớp pin_step_s của backend)
 #define PIN_MAX_LEN 8
+#define APPROVAL_WINDOW_S 120         // quẹt thẻ ngoài lịch: admin có ngần này giây để duyệt (khớp approval_timeout_s của backend)
+#define APPROVAL_TIMEOUT_MS 125000    // thiết bị chờ thêm vài giây cho độ trễ mạng rồi tự bỏ
+#define APPROVAL_POLL_MS 1000         // chu kỳ hỏi backend xem đã được duyệt chưa
 #define FACE_TIMEOUT_MS 31000         // phải lớn hơn AI_SCAN_TIMEOUT_S (30 giây) của AI Service
 #define POLL_MS 500                  // chu kỳ hỏi backend kết quả quét mặt để cập nhật OLED (nhỏ hơn = OLED theo kịp cửa sổ AI hơn)
 #define HEARTBEAT_MS 3000

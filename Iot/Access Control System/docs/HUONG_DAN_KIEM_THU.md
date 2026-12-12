@@ -56,7 +56,10 @@ Ngưỡng cần nhớ (đều cấu hình được): PIN sai tối đa **3 lần
 
 | # | Ca | Thao tác | Kỳ vọng |
 |---|---|---|---|
-| 4.1 | Ngoài lịch | Quẹt thẻ SV B (hôm nay không có lịch) | Từ chối ngay khi quẹt, **không hỏi PIN**; Nhật ký `outside_schedule`; có cảnh báo |
+| 4.1 | Ngoài lịch, **không ai duyệt** | Quẹt thẻ SV B (hôm nay không có lịch), không bấm gì | OLED "CHO DUYET" đếm ngược 120 s; Telegram có tin kèm nút; hết 2 phút OLED "HET GIO", nhật ký `approval_timeout` |
+| 4.1b | Ngoài lịch, **từ chối** | Quẹt thẻ, bấm ❌ Từ chối (Telegram hoặc Web) | OLED "TU CHOI / Admin khong duyet", nhật ký `approval_rejected`, thẻ không bị khóa |
+| 4.1c | Ngoài lịch, **duyệt lần này** | Quẹt thẻ, bấm ✅ Lần này | OLED sang nhập PIN (nếu có) rồi quét mặt, mở cửa. Quẹt lần sau lại phải duyệt |
+| 4.1d | Ngoài lịch, **duyệt 2 giờ / cả ngày** | Quẹt thẻ, bấm ✅ 2 giờ (hoặc ✅ Cả ngày) | Như trên; Tổng quan hiện "Đang được cho vào ngoài lịch". Quẹt lại trong thời hạn: vào thẳng PIN / quét mặt, không hỏi duyệt. Bấm Thu hồi thì lại phải duyệt |
 | 4.2 | Thẻ lạ | `uid 12345678` (hoặc quẹt thẻ chưa đăng ký) | Từ chối, ghi Nhật ký thẻ không tồn tại |
 | 4.3 | Thẻ hết hạn | Đặt `expires_at` trong quá khứ cho một thẻ rồi quẹt | Từ chối thẻ hết hạn |
 | 4.4 | Tài khoản bị đình chỉ | Web → đình chỉ SV, quẹt thẻ | Từ chối, hiện lý do đình chỉ |

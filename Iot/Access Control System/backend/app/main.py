@@ -17,7 +17,7 @@ from .core.hardening import HardeningMiddleware
 from .core.security import hash_password
 from .models import Role, User
 from .services.device_registry import registry
-from .services import thingsboard  # noqa: F401  (đăng ký hook đẩy sự kiện lên ThingsBoard)
+from .services import telegram_bot, thingsboard  # noqa: F401  (đăng ký hook đẩy sự kiện lên ThingsBoard)
 from .services.notifier import notifier
 from .services.retention import purge_old_snapshots
 from .web import routes as web
@@ -67,10 +67,13 @@ async def lifespan(app: FastAPI):
     if settings.is_default_secret:
         print("[CẢNH BÁO] Đang dùng LAB_SECRET_KEY mặc định, chỉ phù hợp khi phát triển.")
     monitor = asyncio.create_task(device_monitor())
+    bot_stop = telegram_bot.start()
     try:
         yield
     finally:
         monitor.cancel()
+        if bot_stop:
+            bot_stop.set()
         await asyncio.to_thread(notifier.flush, 3)      # cho tin đang xếp hàng kịp gửi trước khi tắt
 
 

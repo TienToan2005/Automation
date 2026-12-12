@@ -63,16 +63,15 @@ def test_without_any_rule_access_is_unrestricted(client, student, clock):
     assert scan(client).status_code == 202
 
 
-def test_global_rule_denies_outside_hours_with_alert_and_no_card_lock(client, student, clock):
+def test_global_rule_holds_outside_hours_for_approval_with_one_alert_and_no_card_lock(client, student, clock):
     with SessionLocal() as db:
         db.add(rule())
         db.commit()
     clock(MON_1900)
     for _ in range(4):
         r = scan(client)
-        assert r.status_code == 403 and r.json()["data"]["reason"] == "outside_schedule"
+        assert r.status_code == 202 and r.json()["action"] == "await_approval"       # chờ admin duyệt, chưa từ chối (xem test_approval.py)
     with SessionLocal() as db:
-        assert db.query(AccessLog).filter(AccessLog.reason == "outside_schedule").count() == 4
         assert db.query(Alert).filter(Alert.reason == "outside_schedule").count() == 1       # không nhân bản cảnh báo
     clock(MON_0900)
     assert scan(client).status_code == 202                                                    # thẻ không bị khóa
@@ -86,7 +85,8 @@ def test_personal_rule_replaces_the_global_rule(client, student, clock):
     clock(MON_1900)
     assert scan(client).status_code == 202
     clock(MON_0900)
-    assert scan(client).status_code == 403
+    r = scan(client)
+    assert r.status_code == 202 and r.json()["action"] == "await_approval"
 
 
 def test_permission_is_rechecked_when_the_face_result_arrives(client, student, clock):
