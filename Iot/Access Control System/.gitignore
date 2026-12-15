@@ -1,0 +1,13 @@
+.env
+
+.playwright-mcp/
+.pio/
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+
+faces_db/*.jpg
+faces_db/*.jpeg
+faces_db/*.png
+embeddings/*.npy
